@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
@@ -11,64 +15,446 @@ const cliBin = path.join(rootDir, 'cli', 'bin', 'taskdock.mjs')
 const pyInit = path.join(rootDir, 'scripts', 'init_taskdock.py')
 const configChecker = path.join(rootDir, 'engine', 'config.py')
 
-const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'taskdock-cli-test-'))
-
-try {
-  const nodeOut = path.join(tmpBase, 'node-repo')
-  execFileSync(
-    process.execPath,
-    [cliBin, 'init', '--repo', 'acme/demo-app', '--name', 'DemoApp', '--locale', 'en', '--dir', nodeOut, '--yes'],
-    { stdio: 'pipe' },
-  )
-
-  const expectedFiles = [
-    'taskdock.yml',
-    '.github/workflows/taskdock-claim.yml',
-    '.github/workflows/taskdock-stale.yml',
-    '.github/workflows/taskdock-reconcile.yml',
-    '.github/workflows/taskdock-pr-hygiene.yml',
-    '.github/workflows/taskdock-portal.yml',
-    '.github/ISSUE_TEMPLATE/taskdock-task.yml',
-    '.github/pull_request_template.md',
-    'AGENTS.md',
-  ]
-
-  for (const rel of expectedFiles) {
-    assert.ok(fs.existsSync(path.join(nodeOut, rel)), `Node CLI missing ${rel}`)
-  }
-
-  const checkOut = execFileSync('python', ['-B', configChecker, '--check', path.join(nodeOut, 'taskdock.yml')], {
-    cwd: rootDir,
+function runCli(args, options = {}) {
+  return execFileSync(process.execPath, [cliBin, ...args], {
     encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    ...options,
   })
-  assert.match(checkOut, /DemoApp/)
-
-  // Verify idempotent skip without --force
-  const skipOut = execFileSync(
-    process.execPath,
-    [cliBin, 'init', '--repo', 'acme/demo-app', '--dir', nodeOut, '--yes'],
-    { encoding: 'utf8' },
-  )
-  assert.match(skipOut, /\[skip\]\s+taskdock\.yml/)
-
-  // Verify Python fallback script
-  const pyOut = path.join(tmpBase, 'py-repo')
-  execFileSync(
-    'python',
-    ['-B', pyInit, '--repo', 'acme/py-app', '--name', 'PyApp', '--locale', 'zh-CN', '--dir', pyOut, '--yes'],
-    { stdio: 'pipe' },
-  )
-  for (const rel of expectedFiles) {
-    assert.ok(fs.existsSync(path.join(pyOut, rel)), `Python init missing ${rel}`)
-  }
-
-  const pyCheckOut = execFileSync('python', ['-B', configChecker, '--check', path.join(pyOut, 'taskdock.yml')], {
-    cwd: rootDir,
-    encoding: 'utf8',
-  })
-  assert.match(pyCheckOut, /PyApp/)
-
-  console.log('cli_test: OK (node CLI + idempotent skip + python fallback + config validation)')
-} finally {
-  fs.rmSync(tmpBase, { recursive: true, force: true })
 }
+
+function runCliRaw(args, options = {}) {
+  return spawnSync(process.execPath, [cliBin, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    ...options,
+  })
+}
+
+function buildFixtureSnapshot() {
+  return {
+    schema: 1,
+    generatedAt: '2026-12-03T18:00:00Z',
+    project: {
+      name: 'TaskDock',
+      tagline: {
+        'zh-CN': 'AI 时代开源社区协作工作台',
+        en: 'AI-native open-source community workbench',
+      },
+      locale: 'zh-CN',
+      accentColor: '#2563EB',
+      basePath: '/taskdock/',
+      logo: null,
+      repos: ['kajimi16/taskdock'],
+      primaryRepo: 'kajimi16/taskdock',
+      links: {
+        docs: 'https://github.com/kajimi16/taskdock#readme',
+        discussions: 'https://github.com/kajimi16/taskdock/discussions',
+        releases: 'https://github.com/kajimi16/taskdock/releases',
+      },
+    },
+    governance: {
+      claimCommands: ['/claim', '/认领'],
+      unclaimCommands: ['/unclaim', '/取消认领'],
+      remindAfterDays: 7,
+      releaseAfterDays: 10,
+    },
+    agent: {
+      guideFiles: ['AGENTS.md', 'CONTRIBUTING.md'],
+      prTemplate: '.github/pull_request_template.md',
+      defaultVerifyCmd: 'python3 -B -m unittest discover -s engine/tests -v',
+    },
+    metrics: {
+      totalTasks: 5,
+      available: 2,
+      claimed: 1,
+      blocked: 1,
+      done: 1,
+      contributors: 1,
+    },
+    tracks: [],
+    stages: [],
+    tasks: [
+      {
+        number: 2,
+        repo: 'kajimi16/taskdock',
+        repoShort: 'taskdock',
+        kind: 'task',
+        title: 'Standalone CLI for listing, claiming and generating AI task packs',
+        rawTitle: '[Task] Standalone CLI for listing, claiming and generating AI task packs',
+        url: 'https://github.com/kajimi16/taskdock/issues/2',
+        commentUrl: 'https://github.com/kajimi16/taskdock/issues/2#new_comment_field',
+        state: 'open',
+        status: 'available',
+        track: 'cli',
+        difficulty: 'good-first',
+        summary: 'Extend CLI with list, prompt, and claim commands.',
+        goal: 'Extend cli/bin/taskdock.mjs with list, prompt, and claim subcommands.',
+        entries: ['cli/bin/taskdock.mjs', 'cli/test_cli.mjs'],
+        checklist: ['Implement list command', 'Implement prompt and claim commands'],
+        verifyCmd: 'node cli/test_cli.mjs',
+        labels: ['good first issue', 'status: available', 'track: cli'],
+        assignees: [],
+        comments: 0,
+        createdAt: '2026-12-03T10:00:00Z',
+        updatedAt: '2026-12-03T10:00:00Z',
+      },
+      {
+        number: 3,
+        repo: 'kajimi16/taskdock',
+        repoShort: 'taskdock',
+        kind: 'task',
+        title: 'Add reusable bug triage workflow',
+        rawTitle: '[Task] Add reusable bug triage workflow',
+        url: 'https://github.com/kajimi16/taskdock/issues/3',
+        commentUrl: 'https://github.com/kajimi16/taskdock/issues/3#new_comment_field',
+        state: 'open',
+        status: 'claimed',
+        track: 'engine',
+        difficulty: 'standard',
+        summary: 'Automate bug-to-task triage.',
+        goal: 'Automate bug triage in engine.',
+        entries: ['engine/triage.py'],
+        checklist: ['Add unit tests'],
+        verifyCmd: '',
+        labels: ['status: claimed', 'track: engine'],
+        assignees: [{ login: 'alice', avatarUrl: '', url: 'https://github.com/alice' }],
+        comments: 1,
+        createdAt: '2026-12-03T11:00:00Z',
+        updatedAt: '2026-12-03T11:30:00Z',
+      },
+      {
+        number: 4,
+        repo: 'kajimi16/taskdock',
+        repoShort: 'taskdock',
+        kind: 'task',
+        title: 'Multi-org token federation discussion',
+        rawTitle: '[Task] Multi-org token federation discussion',
+        url: 'https://github.com/kajimi16/taskdock/issues/4',
+        commentUrl: 'https://github.com/kajimi16/taskdock/issues/4#new_comment_field',
+        state: 'open',
+        status: 'blocked',
+        track: 'engine',
+        difficulty: 'advanced',
+        summary: 'Design cross-org permissions.',
+        goal: 'Evaluate GitHub App options.',
+        entries: [],
+        checklist: [],
+        verifyCmd: '',
+        labels: ['status: blocked', 'track: engine', 'difficulty: advanced'],
+        assignees: [],
+        comments: 3,
+        createdAt: '2026-12-03T12:00:00Z',
+        updatedAt: '2026-12-03T12:30:00Z',
+      },
+      {
+        number: 5,
+        repo: 'kajimi16/taskdock',
+        repoShort: 'taskdock',
+        kind: 'bug',
+        title: 'Toast message overflows on narrow viewports',
+        rawTitle: '[Bug] Toast message overflows on narrow viewports',
+        url: 'https://github.com/kajimi16/taskdock/issues/5',
+        commentUrl: 'https://github.com/kajimi16/taskdock/issues/5#new_comment_field',
+        state: 'open',
+        status: 'available',
+        track: 'portal',
+        difficulty: 'standard',
+        summary: 'Long toast text wraps poorly on mobile screens.',
+        goal: '',
+        entries: [],
+        checklist: [],
+        verifyCmd: '',
+        labels: ['bug', 'status: available', 'track: portal'],
+        assignees: [],
+        comments: 0,
+        createdAt: '2026-12-03T13:00:00Z',
+        updatedAt: '2026-12-03T13:00:00Z',
+      },
+      {
+        number: 6,
+        repo: 'kajimi16/taskdock',
+        repoShort: 'taskdock',
+        kind: 'task',
+        title: 'Bootstrap portal scaffolding',
+        rawTitle: '[Task] Bootstrap portal scaffolding',
+        url: 'https://github.com/kajimi16/taskdock/issues/6',
+        commentUrl: 'https://github.com/kajimi16/taskdock/issues/6#new_comment_field',
+        state: 'closed',
+        status: 'done',
+        track: 'portal',
+        difficulty: 'good-first',
+        summary: 'Initial static portal.',
+        goal: 'Build static portal.',
+        entries: ['portal/src/App.tsx'],
+        checklist: ['Build passes'],
+        verifyCmd: 'npm run build',
+        labels: ['track: portal', 'good first issue'],
+        assignees: [],
+        comments: 2,
+        createdAt: '2026-12-01T10:00:00Z',
+        updatedAt: '2026-12-02T10:00:00Z',
+      },
+    ],
+    contributors: [],
+  }
+}
+
+async function runTests() {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'taskdock-cli-test-'))
+
+  try {
+    // 1. Existing init tests (Node CLI + idempotent skip + Python fallback)
+    const nodeOut = path.join(tmpBase, 'node-repo')
+    runCli(['init', '--repo', 'acme/demo-app', '--name', 'DemoApp', '--locale', 'en', '--dir', nodeOut, '--yes'])
+
+    const expectedFiles = [
+      'taskdock.yml',
+      '.github/workflows/taskdock-claim.yml',
+      '.github/workflows/taskdock-stale.yml',
+      '.github/workflows/taskdock-reconcile.yml',
+      '.github/workflows/taskdock-pr-hygiene.yml',
+      '.github/workflows/taskdock-portal.yml',
+      '.github/ISSUE_TEMPLATE/taskdock-task.yml',
+      '.github/pull_request_template.md',
+      'AGENTS.md',
+    ]
+
+    for (const rel of expectedFiles) {
+      assert.ok(fs.existsSync(path.join(nodeOut, rel)), `Node CLI missing ${rel}`)
+    }
+
+    const checkOut = execFileSync('python', ['-B', configChecker, '--check', path.join(nodeOut, 'taskdock.yml')], {
+      cwd: rootDir,
+      encoding: 'utf8',
+    })
+    assert.match(checkOut, /DemoApp/)
+
+    const skipOut = runCli(['init', '--repo', 'acme/demo-app', '--dir', nodeOut, '--yes'])
+    assert.match(skipOut, /\[skip\]\s+taskdock\.yml/)
+
+    const pyOut = path.join(tmpBase, 'py-repo')
+    execFileSync(
+      'python',
+      ['-B', pyInit, '--repo', 'acme/py-app', '--name', 'PyApp', '--locale', 'zh-CN', '--dir', pyOut, '--yes'],
+      { stdio: 'pipe' },
+    )
+    for (const rel of expectedFiles) {
+      assert.ok(fs.existsSync(path.join(pyOut, rel)), `Python init missing ${rel}`)
+    }
+
+    const pyCheckOut = execFileSync('python', ['-B', configChecker, '--check', path.join(pyOut, 'taskdock.yml')], {
+      cwd: rootDir,
+      encoding: 'utf8',
+    })
+    assert.match(pyCheckOut, /PyApp/)
+
+    // 2. Fixture setup for list / prompt / claim
+    const fixture = buildFixtureSnapshot()
+    const fixturePath = path.join(tmpBase, 'community-data.json')
+    fs.writeFileSync(fixturePath, JSON.stringify(fixture, null, 2), 'utf8')
+
+    // Local portal auto-resolve directory
+    const autoRepoDir = path.join(tmpBase, 'auto-repo')
+    const autoPortalDataDir = path.join(autoRepoDir, 'portal', 'public', 'data')
+    fs.mkdirSync(autoPortalDataDir, { recursive: true })
+    fs.writeFileSync(path.join(autoPortalDataDir, 'community-data.json'), JSON.stringify(fixture), 'utf8')
+
+    // 3. Test `taskdock list`
+    const listDefaultOut = runCli(['list', '--source', fixturePath])
+    assert.match(listDefaultOut, /TaskDock Tasks \(status=available\)/)
+    assert.match(listDefaultOut, /#2\s+available\s+cli\s+good-first\s+task\s+Standalone CLI/)
+    assert.match(listDefaultOut, /#5\s+available\s+portal\s+standard\s+bug\s+Toast message/)
+    assert.doesNotMatch(listDefaultOut, /#3\s+claimed/)
+    assert.doesNotMatch(listDefaultOut, /#4\s+blocked/)
+    assert.doesNotMatch(listDefaultOut, /#6\s+done/)
+
+    const listAllJson = JSON.parse(runCli(['list', '--source', fixturePath, '--status', 'all', '--json']))
+    assert.equal(listAllJson.length, 5)
+    assert.deepEqual(
+      listAllJson.map((t) => t.number),
+      [2, 3, 4, 5, 6],
+    )
+
+    const listClaimedJson = JSON.parse(runCli(['list', '--source', fixturePath, '--status', 'claimed', '--json']))
+    assert.equal(listClaimedJson.length, 1)
+    assert.equal(listClaimedJson[0].number, 3)
+
+    const listTrackJson = JSON.parse(runCli(['list', '--source', fixturePath, '--track', 'cli', '--json']))
+    assert.equal(listTrackJson.length, 1)
+    assert.equal(listTrackJson[0].number, 2)
+
+    const listGoodFirstJson = JSON.parse(runCli(['list', '--source', fixturePath, '--good-first', '--json']))
+    assert.equal(listGoodFirstJson.length, 1)
+    assert.equal(listGoodFirstJson[0].number, 2)
+
+    const listEmptyOut = runCli(['list', '--source', fixturePath, '--track', 'engine', '--good-first'])
+    assert.match(listEmptyOut, /No tasks found/)
+
+    // Auto-resolve local portal/public/data/community-data.json via --dir
+    const autoResolvedJson = JSON.parse(runCli(['list', '--dir', autoRepoDir, '--json']))
+    assert.deepEqual(
+      autoResolvedJson.map((t) => t.number),
+      [2, 5],
+    )
+
+    // Offline HTTP fetch test via loopback server (must run child async so server event loop stays active)
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(fixture))
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const addr = server.address()
+      const httpUrl = `http://127.0.0.1:${addr.port}/data/community-data.json`
+      const { stdout: httpOut } = await execFileAsync(
+        process.execPath,
+        [cliBin, 'list', '--source', httpUrl, '--status', 'done', '--json'],
+        { encoding: 'utf8' },
+      )
+      const httpListJson = JSON.parse(httpOut)
+      assert.equal(httpListJson.length, 1)
+      assert.equal(httpListJson[0].number, 6)
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+    }
+
+    // 4. Test `taskdock prompt` (exact parity with portal/src/utils/agentPrompt.ts)
+    const promptZhPure = runCli(['prompt', '2', '--source', fixturePath, '--locale', 'zh-CN', '--mode', 'pure']).trimEnd()
+    const expectedZhPure = [
+      '请帮我完成 kajimi16/taskdock 的社区任务 #2：Standalone CLI for listing, claiming and generating AI task packs',
+      '',
+      '背景与目标：',
+      'Extend cli/bin/taskdock.mjs with list, prompt, and claim subcommands.',
+      '',
+      '执行规范：',
+      '1. 先阅读仓库根目录规范文档（AGENTS.md, CONTRIBUTING.md），遵守架构边界与隐私脱敏红线。',
+      '2. 推荐入口文件：\n   - cli/bin/taskdock.mjs\n   - cli/test_cli.mjs',
+      '3. 验收标准：\n   - [ ] Implement list command\n   - [ ] Implement prompt and claim commands',
+      '4. 本地验证命令：\n   node cli/test_cli.mjs',
+      '5. 完成后按 .github/pull_request_template.md 填写中文说明，并在 PR 正文写上 Closes #2。',
+    ].join('\n')
+    assert.equal(promptZhPure, expectedZhPure)
+
+    const promptZhCli = runCli(['prompt', '2', '--source', fixturePath, '--locale', 'zh-CN', '--mode', 'cli']).trimEnd()
+    assert.ok(
+      promptZhCli.includes(
+        '0. 先认领任务防撞车：gh issue comment 2 --repo kajimi16/taskdock --body "/claim"',
+      ),
+    )
+    assert.ok(promptZhCli.includes('1. 先阅读仓库根目录规范文档（AGENTS.md, CONTRIBUTING.md）'))
+
+    const promptEnPure = runCli(['prompt', '2', '--source', fixturePath, '--locale', 'en', '--mode', 'pure']).trimEnd()
+    const expectedEnPure = [
+      'Please complete task #2 in kajimi16/taskdock: Standalone CLI for listing, claiming and generating AI task packs',
+      '',
+      'Goal & Context:',
+      'Extend cli/bin/taskdock.mjs with list, prompt, and claim subcommands.',
+      '',
+      'Instructions:',
+      '1. Read repository guidelines (AGENTS.md, CONTRIBUTING.md) first and respect module boundaries & privacy rules.',
+      '2. Recommended entry files:\n   - cli/bin/taskdock.mjs\n   - cli/test_cli.mjs',
+      '3. Acceptance checklist:\n   - [ ] Implement list command\n   - [ ] Implement prompt and claim commands',
+      '4. Local verification command:\n   node cli/test_cli.mjs',
+      '5. Fill in .github/pull_request_template.md and include "Closes #2" in your PR description.',
+    ].join('\n')
+    assert.equal(promptEnPure, expectedEnPure)
+
+    // Bug issue with fallback entries, checklist, defaultVerifyCmd, summary fallback, and cli mode in en
+    const promptEnBugCli = runCli(['prompt', '#5', '--source', fixturePath, '--locale', 'en', '--mode', 'cli']).trimEnd()
+    const expectedEnBugCli = [
+      'Please fix bug issue #5 in kajimi16/taskdock: Toast message overflows on narrow viewports',
+      '',
+      'Goal & Context:',
+      'Long toast text wraps poorly on mobile screens.',
+      '',
+      'Instructions:',
+      '0. Claim the issue first: gh issue comment 5 --repo kajimi16/taskdock --body "/claim"',
+      '1. Read repository guidelines (AGENTS.md, CONTRIBUTING.md) first and respect module boundaries & privacy rules.',
+      '2. Recommended entry files:\n   - Search the relevant module directory first',
+      '3. Acceptance checklist:\n   - [ ] Implement the goal and add matching unit tests',
+      '4. Local verification command:\n   python3 -B -m unittest discover -s engine/tests -v',
+      '5. Fill in .github/pull_request_template.md and include "Closes #5" in your PR description.',
+    ].join('\n')
+    assert.equal(promptEnBugCli, expectedEnBugCli)
+
+    // 5. Test `taskdock claim`
+    const claimDryOut = runCli(['claim', '2', '--source', fixturePath, '--dry-run'])
+    assert.match(claimDryOut, /Issue URL:\s+https:\/\/github\.com\/kajimi16\/taskdock\/issues\/2/)
+    assert.match(claimDryOut, /Command:\s+gh issue comment 2 --repo kajimi16\/taskdock --body "\/claim"/)
+    assert.match(claimDryOut, /\[dry-run\]/)
+
+    const claimOverrideOut = runCli([
+      'claim',
+      '#2',
+      '--repo',
+      'acme/custom-repo',
+      '--cmd',
+      '/认领',
+      '--dry-run',
+    ])
+    assert.match(claimOverrideOut, /Issue URL:\s+https:\/\/github\.com\/acme\/custom-repo\/issues\/2/)
+    assert.match(claimOverrideOut, /Command:\s+gh issue comment 2 --repo acme\/custom-repo --body "\/认领"/)
+
+    // Fallback when `gh` is absent from PATH
+    const claimNoGhRes = runCliRaw(['claim', '2', '--source', fixturePath], {
+      env: { ...process.env, PATH: '', Path: '' },
+    })
+    assert.equal(claimNoGhRes.status, 0, `Expected exit 0 when gh absent, stderr: ${claimNoGhRes.stderr}`)
+    assert.match(claimNoGhRes.stdout, /GitHub CLI \(gh\) is not installed or not in PATH/)
+    assert.match(claimNoGhRes.stdout, /gh issue comment 2 --repo kajimi16\/taskdock --body "\/claim"/)
+    assert.match(claimNoGhRes.stdout, /https:\/\/github\.com\/kajimi16\/taskdock\/issues\/2/)
+
+    // Auto-resolve repo & claim command from taskdock.yml via --dir (no local community-data.json)
+    const claimFromYmlOut = runCli(['claim', '7', '--dir', nodeOut, '--dry-run'])
+    assert.match(claimFromYmlOut, /Issue URL:\s+https:\/\/github\.com\/acme\/demo-app\/issues\/7/)
+    assert.match(claimFromYmlOut, /Command:\s+gh issue comment 7 --repo acme\/demo-app --body "\/claim"/)
+
+    // Multi-repo list (shows REPO column) and prompt disambiguation via --repo
+    const multiFixture = buildFixtureSnapshot()
+    multiFixture.tasks.push({
+      ...multiFixture.tasks[0],
+      repo: 'acme/other-repo',
+      repoShort: 'other-repo',
+      url: 'https://github.com/acme/other-repo/issues/2',
+      title: 'Other repo task #2',
+    })
+    const multiPath = path.join(tmpBase, 'multi-data.json')
+    fs.writeFileSync(multiPath, JSON.stringify(multiFixture, null, 2), 'utf8')
+
+    const multiListOut = runCli(['list', '--source', multiPath])
+    assert.match(multiListOut, /\bREPO\b/)
+    assert.match(multiListOut, /other-repo/)
+
+    const ambiguousPrompt = runCliRaw(['prompt', '2', '--source', multiPath])
+    assert.notEqual(ambiguousPrompt.status, 0)
+    assert.match(ambiguousPrompt.stderr, /Multiple repositories contain issue #2/)
+
+    const disambiguatedPrompt = runCli(['prompt', '2', '--source', multiPath, '--repo', 'acme/other-repo', '--locale', 'en'])
+    assert.match(disambiguatedPrompt, /Please complete task #2 in acme\/other-repo: Other repo task #2/)
+
+    // 6. Error handling checks
+    const badStatus = runCliRaw(['list', '--source', fixturePath, '--status', 'invalid'])
+    assert.notEqual(badStatus.status, 0)
+    assert.match(badStatus.stderr, /Invalid --status/)
+
+    const missingIssue = runCliRaw(['prompt', '999', '--source', fixturePath])
+    assert.notEqual(missingIssue.status, 0)
+    assert.match(missingIssue.stderr, /Issue #999.*not found/)
+
+    const badMode = runCliRaw(['prompt', '2', '--source', fixturePath, '--mode', 'unknown'])
+    assert.notEqual(badMode.status, 0)
+    assert.match(badMode.stderr, /Invalid --mode/)
+
+    console.log(
+      'cli_test: OK (init + python fallback + list[table/filters/json/http/auto-resolve] + prompt[zh-CN/en/pure/cli/bug] + claim[dry-run/fallback])',
+    )
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true })
+  }
+}
+
+runTests().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})
