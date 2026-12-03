@@ -1,55 +1,280 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #f8fafc;
+  color-scheme: light;
+
+  /* Warm-neutral paper-crisp workbench surfaces */
+  --bg: #f6f7f9;
   --surface: #ffffff;
-  --surface-sub: #f1f5f9;
-  --fg: #0f172a;
-  --fg-secondary: #334155;
-  --fg-muted: #64748b;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
+  --surface-sub: #f0f2f6;
+  --surface-hover: #e8ecf2;
+
+  /* Editorial ink hierarchy */
+  --fg: #0b111e;
+  --fg-secondary: #384357;
+  --fg-muted: #667389;
+
+  /* Architectural hairlines */
+  --border: #e2e6ee;
+  --border-subtle: #edf0f5;
+  --border-strong: #cbd3e1;
+
+  /* Dynamic brand accent (overridden at runtime via community-data.json) */
   --accent: #2563eb;
-  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --accent-text: color-mix(in srgb, var(--accent) 88%, #0b111e);
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+  --accent-muted: color-mix(in srgb, var(--accent) 18%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 32%, var(--border));
+  --accent-glow: color-mix(in srgb, var(--accent) 8%, transparent);
+  --grid-line: rgba(15, 23, 42, 0.04);
+
+  /* Semantic status palette */
   --good-bg: #ecfdf5;
   --good-fg: #047857;
   --good-border: #a7f3d0;
+  --good-dot: #10b981;
+
   --warn-bg: #fffbeb;
   --warn-fg: #b45309;
   --warn-border: #fde68a;
+  --warn-dot: #f59e0b;
+
   --adv-bg: #fef2f2;
   --adv-fg: #b91c1c;
   --adv-border: #fecaca;
-  --code-bg: #0f172a;
+  --adv-dot: #ef4444;
+
+  /* Framed obsidian console surfaces */
+  --code-bg: #0b0f19;
+  --code-header: #111726;
+  --code-border: #1e293b;
   --code-fg: #e2e8f0;
+  --code-muted: #8695ab;
+
+  /* Elevation */
+  --shadow-card: 0 1px 2px rgba(11, 17, 30, 0.04), 0 0 0 1px rgba(11, 17, 30, 0.01);
+  --shadow-card-hover: 0 10px 26px -8px rgba(11, 17, 30, 0.09), 0 2px 6px -1px rgba(11, 17, 30, 0.04);
+  --shadow-drawer: -16px 0 48px -12px rgba(11, 17, 30, 0.2);
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
 }
 
 .dark {
-  --bg: #090d16;
-  --surface: #111827;
-  --surface-sub: #1e293b;
-  --fg: #f8fafc;
-  --fg-secondary: #cbd5e1;
-  --fg-muted: #94a3b8;
-  --border: #1e293b;
-  --border-strong: #334155;
-  --accent-soft: color-mix(in srgb, var(--accent) 20%, transparent);
-  --good-bg: rgba(16, 185, 129, 0.12);
+  color-scheme: dark;
+
+  /* Crisp obsidian workbench surfaces */
+  --bg: #080a0f;
+  --surface: #0f141d;
+  --surface-sub: #161d2a;
+  --surface-hover: #1d2637;
+
+  /* High-contrast luminous ink */
+  --fg: #f1f5f9;
+  --fg-secondary: #b9c4d6;
+  --fg-muted: #7c8aa0;
+
+  /* Obsidian hairlines */
+  --border: #1e2736;
+  --border-subtle: #151c28;
+  --border-strong: #2d3a50;
+
+  /* Luminous dark-mode accent adaptation */
+  --accent-text: color-mix(in srgb, var(--accent) 66%, #ffffff);
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --accent-muted: color-mix(in srgb, var(--accent) 26%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 44%, var(--border));
+  --accent-glow: color-mix(in srgb, var(--accent) 14%, transparent);
+  --grid-line: rgba(148, 163, 184, 0.055);
+
+  /* Semantic dark status palette */
+  --good-bg: rgba(16, 185, 129, 0.11);
   --good-fg: #34d399;
-  --good-border: rgba(52, 211, 153, 0.25);
-  --warn-bg: rgba(245, 158, 11, 0.12);
+  --good-border: rgba(52, 211, 153, 0.26);
+  --good-dot: #34d399;
+
+  --warn-bg: rgba(245, 158, 11, 0.11);
   --warn-fg: #fbbf24;
-  --warn-border: rgba(251, 191, 36, 0.25);
-  --adv-bg: rgba(239, 68, 68, 0.12);
+  --warn-border: rgba(251, 191, 36, 0.26);
+  --warn-dot: #fbbf24;
+
+  --adv-bg: rgba(239, 68, 68, 0.11);
   --adv-fg: #f87171;
-  --adv-border: rgba(248, 113, 113, 0.25);
-  --code-bg: #020617;
+  --adv-border: rgba(248, 113, 113, 0.26);
+  --adv-dot: #f87171;
+
+  /* Framed obsidian console surfaces */
+  --code-bg: #05070c;
+  --code-header: #0a0f18;
+  --code-border: #1b2434;
   --code-fg: #e2e8f0;
+  --code-muted: #69788f;
+
+  /* Elevation */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.34);
+  --shadow-card-hover: 0 14px 30px -10px rgba(0, 0, 0, 0.62);
+  --shadow-drawer: -20px 0 56px -10px rgba(0, 0, 0, 0.72);
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
 }
 
 body {
   background-color: var(--bg);
   color: var(--fg);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+code,
+pre,
+kbd,
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+::selection {
+  background-color: var(--accent-muted);
+  color: var(--fg);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Architectural hero surface with masked blueprint grid & ambient accent wash */
+.td-hero-surface {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.td-hero-surface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(ellipse 85% 75% at 75% 15%, #000 20%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 85% 75% at 75% 15%, #000 20%, transparent 78%);
+}
+
+.td-hero-surface::after {
+  content: "";
+  position: absolute;
+  top: -8rem;
+  right: -6rem;
+  width: 28rem;
+  height: 20rem;
+  pointer-events: none;
+  background: radial-gradient(circle, var(--accent-glow) 0%, transparent 70%);
+}
+
+/* Elevated card primitives */
+.td-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+}
+
+.td-card-interactive {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  transition:
+    border-color 160ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+.td-card-interactive:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card-hover);
+  transform: translateY(-1px);
+}
+
+/* Subtle custom scrollbars for code previews and slide-over drawer */
+.td-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.td-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.td-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 9999px;
+}
+
+.td-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+/* Motion primitives */
+@keyframes tdBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes tdDrawerIn {
+  from {
+    opacity: 0.6;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes tdToastIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.td-backdrop-enter {
+  animation: tdBackdropIn 150ms ease-out forwards;
+}
+
+.td-drawer-enter {
+  animation: tdDrawerIn 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.td-toast-enter {
+  animation: tdToastIn 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .td-card-interactive,
+  .td-backdrop-enter,
+  .td-drawer-enter,
+  .td-toast-enter {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
 }
