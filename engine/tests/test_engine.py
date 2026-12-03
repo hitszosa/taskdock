@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from engine.config import ConfigError, load_config
-from engine.generate import build_snapshot_from_raw, issue_to_task, parse_sections
+from engine.generate import build_snapshot_from_raw, issue_to_task, missing_sections, parse_sections
 from engine.pii_guard import check_filename, scan_text
 from engine.reconcile import plan_reconciliation
 from engine.yaml_lite import YamlParseError, loads
@@ -57,6 +57,78 @@ class ConfigTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "taskdock.yml"
             p.write_text("schema: 1\nproject:\n  repos: [a/b]\n  accentColor: blue\n", encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                load_config(p)
+
+    def test_bug_triage_defaults_are_backwards_compatible(self):
+        cfg = load_config(Path(__file__).resolve().parents[2] / "taskdock.yml")
+        triage = cfg["governance"]["bugTriage"]
+        self.assertFalse(triage["enabled"])
+        self.assertEqual(triage["triggerLabels"], ["bug"])
+        self.assertEqual(triage["triageCommands"], ["/triage", "/转任务"])
+        self.assertEqual(triage["targetLabel"], "status: available")
+        self.assertTrue(triage["includeInPortal"])
+
+    def test_bug_triage_custom_config_and_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "taskdock.yml"
+            p.write_text(
+                """
+schema: 1
+project:
+  repos:
+    - org/demo
+governance:
+  bugTriage:
+    enabled: true
+    triggerLabels:
+      - bug
+      - defect
+    triageCommands:
+      - /Triage
+      - /转任务
+    targetLabel: "status: triaged"
+    includeInPortal: false
+""",
+                encoding="utf-8",
+            )
+            cfg = load_config(p)
+            triage = cfg["governance"]["bugTriage"]
+            self.assertTrue(triage["enabled"])
+            self.assertEqual(triage["triggerLabels"], ["bug", "defect"])
+            self.assertEqual(triage["triageCommands"], ["/triage", "/转任务"])
+            self.assertEqual(triage["targetLabel"], "status: triaged")
+            self.assertFalse(triage["includeInPortal"])
+
+            # Explicit empty triggerLabels allows command-only triage
+            p.write_text(
+                "schema: 1\nproject:\n  repos: [org/demo]\ngovernance:\n  bugTriage:\n    enabled: true\n    triggerLabels: []\n",
+                encoding="utf-8",
+            )
+            cfg_cmd_only = load_config(p)
+            self.assertEqual(cfg_cmd_only["governance"]["bugTriage"]["triggerLabels"], [])
+
+            # Invalid boolean raises ConfigError
+            p.write_text(
+                "schema: 1\nproject:\n  repos: [org/demo]\ngovernance:\n  bugTriage:\n    enabled: maybe\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(ConfigError):
+                load_config(p)
+
+            # Empty targetLabel raises ConfigError
+            p.write_text(
+                'schema: 1\nproject:\n  repos: [org/demo]\ngovernance:\n  bugTriage:\n    targetLabel: "  "\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(ConfigError):
+                load_config(p)
+
+            # Non-mapping bugTriage raises ConfigError
+            p.write_text(
+                "schema: 1\nproject:\n  repos: [org/demo]\ngovernance:\n  bugTriage: true\n",
+                encoding="utf-8",
+            )
             with self.assertRaises(ConfigError):
                 load_config(p)
 
@@ -133,6 +205,100 @@ node cli/test_cli.mjs
         self.assertEqual(alice["badges"], ["first-merge", "multi-track", "cross-repo"])
         self.assertFalse(any(c["login"] == "bob" for c in snap["contributors"]))
 
+    def test_bug_triage_include_in_portal_toggle_and_custom_trigger(self):
+        raw_bug = {
+            "number": 21,
+            "title": "[Bug] Crash when parsing empty config",
+            "state": "open",
+            "labels": [{"name": "bug"}],
+            "assignees": [],
+            "body": "Steps to reproduce: pass an empty file.",
+        }
+        custom_trigger_bug = {
+            "number": 22,
+            "title": "Regression in engine workflow",
+            "state": "open",
+            "labels": [{"name": "defect"}],
+            "assignees": [],
+            "body": "### Goal\nFix regression.\n",
+        }
+        triaged_bug = {
+            "number": 23,
+            "title": "[Bug] Memory spike in reconcile",
+            "state": "open",
+            "labels": [{"name": "bug"}, {"name": "status: triaged"}],
+            "assignees": [],
+            "body": "### Goal\nBound pagination memory.\n",
+        }
+
+        # Default config (includeInPortal=True) includes raw bugs with kind='bug'
+        default_task = issue_to_task(raw_bug, "kajimi16/taskdock", self.cfg)
+        self.assertIsNotNone(default_task)
+        assert default_task is not None
+        self.assertEqual(default_task["kind"], "bug")
+        self.assertEqual(default_task["status"], "available")
+        self.assertEqual(default_task["title"], "Crash when parsing empty config")
+
+        # When includeInPortal=False, untriaged raw bugs stay off the portal board
+        gated_cfg = dict(self.cfg)
+        gated_cfg["governance"] = dict(
+            self.cfg["governance"],
+            bugTriage={
+                "enabled": True,
+                "triggerLabels": ["bug", "defect"],
+                "triageCommands": ["/triage", "/转任务"],
+                "targetLabel": "status: triaged",
+                "includeInPortal": False,
+            },
+        )
+        self.assertIsNone(issue_to_task(raw_bug, "kajimi16/taskdock", gated_cfg))
+        self.assertIsNone(issue_to_task(custom_trigger_bug, "kajimi16/taskdock", gated_cfg))
+
+        # Once triaged with targetLabel, the bug enters the portal snapshot as kind='bug'
+        snap = build_snapshot_from_raw(
+            gated_cfg,
+            {"kajimi16/taskdock": [raw_bug, custom_trigger_bug, triaged_bug]},
+            {},
+            {},
+        )
+        self.assertEqual(snap["metrics"]["totalTasks"], 1)
+        self.assertEqual(snap["tasks"][0]["number"], 23)
+        self.assertEqual(snap["tasks"][0]["kind"], "bug")
+        self.assertEqual(snap["tasks"][0]["status"], "available")
+        self.assertTrue(snap["governance"]["bugTriage"]["enabled"])
+
+        # Custom triggerLabels also classify as kind='bug' when includeInPortal=True
+        open_trigger_cfg = dict(gated_cfg)
+        open_trigger_cfg["governance"] = dict(
+            gated_cfg["governance"],
+            bugTriage=dict(gated_cfg["governance"]["bugTriage"], includeInPortal=True),
+        )
+        defect_task = issue_to_task(custom_trigger_bug, "kajimi16/taskdock", open_trigger_cfg)
+        self.assertIsNotNone(defect_task)
+        assert defect_task is not None
+        self.assertEqual(defect_task["kind"], "bug")
+
+    def test_missing_sections_detects_incomplete_bug_reports(self):
+        self.assertEqual(missing_sections("App crashed!"), ["goal", "entries", "checklist", "verify"])
+        partial = "### Goal\nFix crash\n\n### Entry Files\n<!-- todo -->\n\n### Checklist\n- [ ] Test\n"
+        self.assertEqual(missing_sections(partial), ["entries", "verify"])
+        complete_zh = """
+### 背景与目标
+修复空配置解析异常。
+
+### 推荐入口
+- `engine/config.py`
+
+### 验收标准
+- [ ] 单测覆盖空文件边界
+
+### 验证命令
+```sh
+python3 -B -m unittest discover -s engine/tests -v
+```
+"""
+        self.assertEqual(missing_sections(complete_zh), [])
+
 
 class ReconcilerAndPiiTest(unittest.TestCase):
     def setUp(self):
@@ -152,6 +318,49 @@ class ReconcilerAndPiiTest(unittest.TestCase):
         )
         self.assertEqual(closed["removeLabels"], ["status: available"])
         self.assertEqual(closed["addLabels"], [])
+
+    def test_reconciler_is_idempotent_with_triaged_bugs(self):
+        # Open unassigned triaged bug needs no changes
+        triaged_open = plan_reconciliation(
+            {
+                "number": 30,
+                "state": "open",
+                "labels": [{"name": "bug"}, {"name": "status: available"}],
+                "assignees": [],
+            },
+            self.cfg,
+        )
+        self.assertIsNone(triaged_open)
+
+        # Assigned triaged bug transitions cleanly to claimed while keeping 'bug'
+        triaged_assigned = plan_reconciliation(
+            {
+                "number": 31,
+                "state": "open",
+                "labels": [{"name": "bug"}, {"name": "status: available"}],
+                "assignees": [{"login": "alice"}],
+            },
+            self.cfg,
+        )
+        self.assertIsNotNone(triaged_assigned)
+        assert triaged_assigned is not None
+        self.assertEqual(triaged_assigned["removeLabels"], ["status: available"])
+        self.assertEqual(triaged_assigned["addLabels"], ["status: claimed"])
+
+        # Closed triaged bug strips 'status: available' while keeping 'bug'
+        triaged_closed = plan_reconciliation(
+            {
+                "number": 32,
+                "state": "closed",
+                "labels": [{"name": "bug"}, {"name": "status: available"}],
+                "assignees": [],
+            },
+            self.cfg,
+        )
+        self.assertIsNotNone(triaged_closed)
+        assert triaged_closed is not None
+        self.assertEqual(triaged_closed["removeLabels"], ["status: available"])
+        self.assertEqual(triaged_closed["addLabels"], [])
 
     def test_pii_guard_blocks_sensitive_files_and_tokens(self):
         self.assertIsNotNone(check_filename("app/release.jks"))
