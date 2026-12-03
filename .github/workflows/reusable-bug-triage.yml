@@ -1,0 +1,431 @@
+name: TaskDock Reusable Bug Triage
+
+on:
+  workflow_call:
+    inputs:
+      config_path:
+        description: Path to taskdock.yml in the caller repository
+        required: false
+        type: string
+        default: taskdock.yml
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  triage-bug:
+    if: ${{ !github.event.issue.pull_request }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const eventName = context.eventName;
+            const payload = context.payload || {};
+            const issue = payload.issue;
+            if (!issue || issue.pull_request) return;
+
+            const isIssueEvent = eventName === 'issues' && ['labeled', 'opened'].includes(payload.action);
+            const isCommentEvent = eventName === 'issue_comment' && payload.action === 'created';
+            if (!isIssueEvent && !isCommentEvent) return;
+
+            const REMINDER_MARKER = '<!-- taskdock-bug-triage-reminder -->';
+            const READY_MARKER = '<!-- taskdock-bug-triage-ready -->';
+
+            // Helpers for minimal zero-dependency YAML subset parsing
+            const stripComment = (line) => {
+              let inSingle = false;
+              let inDouble = false;
+              let escaped = false;
+              for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (escaped) { escaped = false; continue; }
+                if (ch === '\\' && inDouble) { escaped = true; continue; }
+                if (ch === "'" && !inDouble) inSingle = !inSingle;
+                else if (ch === '"' && !inSingle) inDouble = !inDouble;
+                else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(line[i - 1]))) {
+                  return line.slice(0, i).trimEnd();
+                }
+              }
+              return line.trimEnd();
+            };
+
+            const unquote = (val) => {
+              const s = String(val || '').trim();
+              if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+                return s.slice(1, -1);
+              }
+              return s;
+            };
+
+            const extractBlock = (text, key) => {
+              const lines = String(text || '').split(/\r?\n/);
+              const headerRe = new RegExp(`^(\\s*)${key}:\\s*(?:#.*)?$`);
+              for (let i = 0; i < lines.length; i++) {
+                const m = lines[i].match(headerRe);
+                if (!m) continue;
+                const baseIndent = m[1].length;
+                const block = [];
+                for (let j = i + 1; j < lines.length; j++) {
+                  const rawLine = lines[j];
+                  if (!rawLine.trim() || /^\s*#/.test(rawLine)) {
+                    block.push(rawLine);
+                    continue;
+                  }
+                  const indent = rawLine.match(/^(\s*)/)[1].length;
+                  if (indent <= baseIndent) break;
+                  block.push(rawLine);
+                }
+                return block.join('\n');
+              }
+              return '';
+            };
+
+            const pickScalar = (text, key) => {
+              const lines = String(text || '').split(/\r?\n/);
+              const re = new RegExp(`^\\s*${key}:\\s*(.+)$`);
+              for (const rawLine of lines) {
+                const cleaned = stripComment(rawLine);
+                const m = cleaned.match(re);
+                if (m) return unquote(m[1]);
+              }
+              return null;
+            };
+
+            const pickList = (text, key) => {
+              const lines = String(text || '').split(/\r?\n/);
+              const keyRe = new RegExp(`^(\\s*)${key}:\\s*(.*)$`);
+              for (let i = 0; i < lines.length; i++) {
+                const cleaned = stripComment(lines[i]);
+                const m = cleaned.match(keyRe);
+                if (!m) continue;
+                const baseIndent = m[1].length;
+                const rest = m[2].trim();
+                if (rest.startsWith('[') && rest.endsWith(']')) {
+                  const inner = rest.slice(1, -1).trim();
+                  if (!inner) return [];
+                  return inner
+                    .split(',')
+                    .map(s => unquote(s))
+                    .filter(Boolean);
+                }
+                if (rest) return [unquote(rest)].filter(Boolean);
+                const items = [];
+                for (let j = i + 1; j < lines.length; j++) {
+                  const rawItem = stripComment(lines[j]);
+                  if (!rawItem.trim()) continue;
+                  const indent = rawItem.match(/^(\s*)/)[1].length;
+                  if (indent <= baseIndent) break;
+                  const itemMatch = rawItem.match(/^\s*-\s+(.+)$/);
+                  if (itemMatch) {
+                    const val = unquote(itemMatch[1]);
+                    if (val) items.push(val);
+                  }
+                }
+                return items;
+              }
+              return null;
+            };
+
+            // Load config from caller repo via GitHub API (zero checkout overhead)
+            let locale = 'en';
+            let availLabels = ['status: available', '状态: 可认领', 'help wanted', 'good first issue'];
+            let claimedLabels = ['status: claimed', '状态: 开发中'];
+            let blockedLabels = ['status: blocked', 'status: discussing', '状态: 阻塞', '状态: 待讨论'];
+            let bugLabels = ['bug'];
+            let bugTriageEnabled = false;
+            let triggerLabels = null;
+            let triageCommands = ['/triage', '/转任务'];
+            let targetLabel = null;
+
+            try {
+              const res = await github.rest.repos.getContent({
+                owner,
+                repo,
+                path: '${{ inputs.config_path }}'
+              });
+              const raw = Buffer.from(res.data.content, 'base64').toString('utf-8');
+              const projectBlock = extractBlock(raw, 'project');
+              const locVal = pickScalar(projectBlock || raw, 'locale');
+              if (locVal === 'zh-CN' || locVal === 'en') locale = locVal;
+
+              const govBlock = extractBlock(raw, 'governance');
+              const labelsBlock = extractBlock(govBlock || raw, 'labels');
+              if (labelsBlock) {
+                availLabels = pickList(labelsBlock, 'available') || availLabels;
+                claimedLabels = pickList(labelsBlock, 'claimed') || claimedLabels;
+                blockedLabels = pickList(labelsBlock, 'blocked') || blockedLabels;
+                bugLabels = pickList(labelsBlock, 'bug') || bugLabels;
+              }
+
+              const triageBlock = extractBlock(govBlock || raw, 'bugTriage');
+              if (triageBlock) {
+                const enabledVal = pickScalar(triageBlock, 'enabled');
+                if (enabledVal !== null) {
+                  bugTriageEnabled = ['true', 'yes', '1'].includes(enabledVal.toLowerCase());
+                }
+                const parsedTriggers = pickList(triageBlock, 'triggerLabels');
+                if (parsedTriggers !== null) triggerLabels = parsedTriggers;
+                const parsedCmds = pickList(triageBlock, 'triageCommands');
+                if (parsedCmds !== null) triageCommands = parsedCmds.map(c => c.toLowerCase());
+                const parsedTarget = pickScalar(triageBlock, 'targetLabel');
+                if (parsedTarget) targetLabel = parsedTarget;
+              }
+            } catch (_) {
+              // Fallback cleanly to defaults (opt-in disabled)
+            }
+
+            if (!bugTriageEnabled) {
+              core.info('TaskDock bugTriage is disabled (set governance.bugTriage.enabled: true in taskdock.yml to activate).');
+              return;
+            }
+
+            triggerLabels = triggerLabels !== null ? triggerLabels : bugLabels;
+            targetLabel = targetLabel || availLabels[0] || 'status: available';
+
+            const eqIgnoreCase = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+            const hasLabel = (list, name) => list.some(l => eqIgnoreCase(l, name));
+            const hasAnyLabel = (list, cands) => list.some(l => cands.some(c => eqIgnoreCase(l, c)));
+
+            const labels = (issue.labels || []).map(l => l.name).filter(Boolean);
+            const assignees = (issue.assignees || []).map(a => a.login).filter(Boolean);
+
+            let triggeredByCommand = false;
+            let commandWord = '';
+            let sender = '';
+
+            if (isCommentEvent) {
+              const comment = payload.comment;
+              if (!comment || (comment.user && comment.user.type === 'Bot')) return;
+              sender = comment.user ? comment.user.login : '';
+              const commentBody = (comment.body || '').trim();
+              commandWord = (commentBody.split(/\s+/)[0] || '').toLowerCase();
+              if (!triageCommands.includes(commandWord)) return;
+              triggeredByCommand = true;
+            } else if (isIssueEvent) {
+              if (payload.action === 'labeled') {
+                const addedLabel = payload.label && payload.label.name ? payload.label.name : '';
+                if (!addedLabel || eqIgnoreCase(addedLabel, targetLabel) || !hasLabel(triggerLabels, addedLabel)) {
+                  return;
+                }
+              } else if (payload.action === 'opened') {
+                if (!hasAnyLabel(labels, triggerLabels)) return;
+              }
+            }
+
+            const zh = /[\u4e00-\u9fff]/.test(commandWord) || locale === 'zh-CN';
+
+            // Verify triage permissions for manual comment commands
+            if (triggeredByCommand) {
+              let canTriage = false;
+              try {
+                const perm = await github.rest.repos.getCollaboratorPermissionLevel({
+                  owner,
+                  repo,
+                  username: sender
+                });
+                const p = perm.data.permission || '';
+                const role = perm.data.role_name || '';
+                canTriage = ['admin', 'maintain', 'write'].includes(p) || ['admin', 'maintain', 'write', 'triage'].includes(role);
+              } catch (_) {
+                const assoc = (payload.comment && payload.comment.author_association) || '';
+                canTriage = ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(assoc);
+              }
+              if (!canTriage) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body: zh
+                    ? `@${sender} 只有仓库维护者或具备 triage 权限的协作者可以执行 \`${commandWord}\` 将 Bug 转为可认领任务。`
+                    : `@${sender} Only repository maintainers or collaborators with triage permissions can run \`${commandWord}\` to triage an issue into a task.`
+                });
+                return;
+              }
+            }
+
+            // Guard against states that conflict with reconcile.py
+            if (issue.state !== 'open') {
+              if (triggeredByCommand) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body: zh
+                    ? `@${sender} 该 Issue 已关闭，无法转为可认领任务。`
+                    : `@${sender} This issue is closed and cannot be triaged into an available task.`
+                });
+              }
+              return;
+            }
+
+            if (hasAnyLabel(labels, blockedLabels)) {
+              if (triggeredByCommand) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body: zh
+                    ? `@${sender} 该 Issue 当前处于阻塞或待讨论状态，暂不自动标记为 \`${targetLabel}\`。`
+                    : `@${sender} This issue is currently blocked or under discussion and will not be marked \`${targetLabel}\` yet.`
+                });
+              }
+              return;
+            }
+
+            if (assignees.length > 0 || hasAnyLabel(labels, claimedLabels)) {
+              if (triggeredByCommand) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body: zh
+                    ? `@${sender} 该 Issue 已有认领人或处于开发中状态，无需再标记为 \`${targetLabel}\`。`
+                    : `@${sender} This issue is already assigned or claimed and does not need \`${targetLabel}\`.`
+                });
+              }
+              return;
+            }
+
+            // Idempotently add targetLabel
+            let addedTargetLabel = false;
+            if (!hasLabel(labels, targetLabel)) {
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: issue.number,
+                labels: [targetLabel]
+              });
+              addedTargetLabel = true;
+            }
+
+            // Check TaskDock 4-section protocol headings (mirrors engine/generate.py)
+            const GOAL_HEADINGS = ['背景与目标', '任务背景与目标', '背景', '目标', 'goal', 'background', 'objective', 'context'];
+            const ENTRY_HEADINGS = ['推荐入口', '推荐入口文件', '入口文件', 'files', 'entry files', 'entrypoints', 'entries'];
+            const CHECKLIST_HEADINGS = ['验收标准', '验收清单', '完成定义', 'checklist', 'acceptance criteria', 'definition of done', 'dod'];
+            const VERIFY_HEADINGS = ['验证命令', '本地验证命令', '测试命令', 'verify', 'verification', 'test command', 'commands'];
+
+            const sections = { goal: [], entries: [], checklist: [], verify: [] };
+            let current = null;
+            for (const rawLine of String(issue.body || '').split(/\r?\n/)) {
+              const trimmed = rawLine.trim();
+              const hm = trimmed.match(/^#{1,4}\s+(.+?)\s*$/);
+              if (hm) {
+                const title = hm[1].trim().replace(/[：:]+$/, '').toLowerCase();
+                if (GOAL_HEADINGS.some(k => title.includes(k))) { current = 'goal'; continue; }
+                if (ENTRY_HEADINGS.some(k => title.includes(k))) { current = 'entries'; continue; }
+                if (CHECKLIST_HEADINGS.some(k => title.includes(k))) { current = 'checklist'; continue; }
+                if (VERIFY_HEADINGS.some(k => title.includes(k))) { current = 'verify'; continue; }
+                current = null;
+                continue;
+              }
+              if (current) sections[current].push(rawLine);
+            }
+
+            const missing = ['goal', 'entries', 'checklist', 'verify'].filter((sec) => {
+              const content = sections[sec].join('\n').replace(/<!--[\s\S]*?-->/g, '').trim();
+              return !content;
+            });
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: issue.number,
+              per_page: 100
+            });
+            const hasReminder = comments.some(c => (c.body || '').includes(REMINDER_MARKER));
+            const hasReady = comments.some(c => (c.body || '').includes(READY_MARKER));
+
+            if (missing.length > 0 && !hasReminder) {
+              const sectionNamesZh = {
+                goal: '背景与目标 (`### 背景与目标`)',
+                entries: '推荐入口 (`### 推荐入口`)',
+                checklist: '验收标准 (`### 验收标准`)',
+                verify: '验证命令 (`### 验证命令`)'
+              };
+              const sectionNamesEn = {
+                goal: 'Goal (`### Goal`)',
+                entries: 'Entry Files (`### Entry Files`)',
+                checklist: 'Checklist (`### Checklist`)',
+                verify: 'Verify Command (`### Verify Command`)'
+              };
+              const missingList = missing
+                .map(k => `- ${zh ? sectionNamesZh[k] : sectionNamesEn[k]}`)
+                .join('\n');
+
+              const reminderBody = zh
+                ? [
+                    REMINDER_MARKER,
+                    `🧭 已将该 Bug 标记为 \`${targetLabel}\`，现已纳入 TaskDock 可认领任务流（贡献者可评论 \`/claim\` 或 \`/认领\` 认领）。`,
+                    '',
+                    '为了方便社区开发者与 AI Coding Agent 直接上手，建议在 Issue 正文中补充以下缺失的 TaskDock 四段式小节：',
+                    missingList,
+                    '',
+                    '<details>',
+                    '<summary>点击展开可复制的四段式任务模板</summary>',
+                    '',
+                    '````markdown',
+                    '### 背景与目标',
+                    '简要描述复现现象、根因范围与预期修复效果。',
+                    '',
+                    '### 推荐入口',
+                    '- `path/to/entry_file`',
+                    '',
+                    '### 验收标准',
+                    '- [ ] 修复复现路径并补充对应回归测试',
+                    '- [ ] 本地验证命令全部通过',
+                    '',
+                    '### 验证命令',
+                    '```sh',
+                    '# 在此填写本地测试/构建验证命令',
+                    '```',
+                    '````',
+                    '</details>'
+                  ].join('\n')
+                : [
+                    REMINDER_MARKER,
+                    `🧭 Marked this bug as \`${targetLabel}\` so it is ready for TaskDock claiming (contributors can comment \`/claim\`).`,
+                    '',
+                    'To help contributors and AI coding agents start immediately, consider adding the missing TaskDock 4-section headings to the issue body:',
+                    missingList,
+                    '',
+                    '<details>',
+                    '<summary>Copy-pasteable 4-section task template</summary>',
+                    '',
+                    '````markdown',
+                    '### Goal',
+                    'Describe the bug reproduction, root-cause scope, and expected behavior.',
+                    '',
+                    '### Entry Files',
+                    '- `path/to/entry_file`',
+                    '',
+                    '### Checklist',
+                    '- [ ] Fix the issue and add a regression test',
+                    '- [ ] Local verification command passes cleanly',
+                    '',
+                    '### Verify Command',
+                    '```sh',
+                    '# Add local test/build command here',
+                    '```',
+                    '````',
+                    '</details>'
+                  ].join('\n');
+
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issue.number,
+                body: reminderBody
+              });
+            } else if (missing.length === 0 && addedTargetLabel && triggeredByCommand && !hasReady) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issue.number,
+                body: zh
+                  ? `${READY_MARKER}\n✅ 已将该 Bug 标记为 \`${targetLabel}\`，且正文已包含完整的 TaskDock 四段式协议，贡献者可直接评论 \`/claim\` 或 \`/认领\` 认领。`
+                  : `${READY_MARKER}\n✅ Marked this bug as \`${targetLabel}\`. All 4 TaskDock sections are present—contributors can comment \`/claim\` to pick it up.`
+              });
+            }

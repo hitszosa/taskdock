@@ -82,6 +82,17 @@ def parse_sections(body: str) -> Dict[str, str]:
     return {k: "\n".join(v).strip() for k, v in sections.items()}
 
 
+def missing_sections(body: str) -> List[str]:
+    """Return ordered names of missing or empty TaskDock 4-section headings."""
+    parsed = parse_sections(body)
+    missing: List[str] = []
+    for key in ("goal", "entries", "checklist", "verify"):
+        cleaned = re.sub(r"<!--.*?-->", "", parsed.get(key, ""), flags=re.S).strip()
+        if not cleaned:
+            missing.append(key)
+    return missing
+
+
 def parse_entries(raw: str) -> List[str]:
     entries: List[str] = []
     for line in (raw or "").splitlines():
@@ -164,14 +175,23 @@ def issue_to_task(
     assignees = [a.get("login", "") for a in assignees_raw if a.get("login")]
 
     gov_labels = cfg["governance"]["labels"]
-    label_set = {lb.lower() for lb in labels}
-    is_bug = any(b.lower() in label_set for b in gov_labels.get("bug", ["bug"])) or raw_title.lower().startswith("[bug]")
+    bug_triage = cfg["governance"].get("bugTriage") or {}
+    include_bugs_in_portal = bool(bug_triage.get("includeInPortal", True))
+    triage_target_label = str(bug_triage.get("targetLabel") or "").strip().lower()
+    triage_trigger_labels = bug_triage.get("triggerLabels") or []
 
-    # Keep community board focused on tasks, bugs, or explicitly labeled issues;
-    # open unlabeled discussion noise does not clutter if not labeled, unless open with task labels or explicit [Task] prefix.
-    has_task_signal = (
-        is_bug
-        or raw_title.startswith(("[Task]", "[task]", "[任务]", "[Bug]", "[bug]"))
+    label_set = {lb.lower() for lb in labels}
+    bug_label_set = {b.lower() for b in gov_labels.get("bug", ["bug"])} | {
+        b.lower() for b in triage_trigger_labels
+    }
+    is_bug = any(lb in bug_label_set for lb in label_set) or raw_title.lower().startswith("[bug]")
+
+    # Keep community board focused on tasks, triaged bugs, or explicitly labeled issues.
+    # When governance.bugTriage.includeInPortal is false, untriaged raw bugs stay off the
+    # board until promoted via targetLabel / status / track / assignee / [Task] signal.
+    has_explicit_task_signal = (
+        raw_title.startswith(("[Task]", "[task]", "[任务]"))
+        or (bool(triage_target_label) and triage_target_label in label_set)
         or any(
             cand.lower() in label_set
             for group in ("available", "claimed", "blocked", "goodFirst", "advanced")
@@ -184,6 +204,7 @@ def issue_to_task(
         )
         or bool(assignees)
     )
+    has_task_signal = has_explicit_task_signal or (is_bug and include_bugs_in_portal)
     if not has_task_signal:
         return None
 

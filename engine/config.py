@@ -30,6 +30,7 @@ DEFAULT_LABELS = {
 
 DEFAULT_CLAIM_COMMANDS = ["/claim", "/认领", "/领"]
 DEFAULT_UNCLAIM_COMMANDS = ["/unclaim", "/取消认领", "/释放", "/放弃"]
+DEFAULT_BUG_TRIAGE_COMMANDS = ["/triage", "/转任务"]
 
 
 def _as_str_list(val: Any, default: List[str]) -> List[str]:
@@ -40,6 +41,20 @@ def _as_str_list(val: Any, default: List[str]) -> List[str]:
     if isinstance(val, list):
         return [str(x).strip() for x in val if str(x).strip()]
     return list(default)
+
+
+def _as_bool(val: Any, default: bool, field_name: str) -> bool:
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        low = val.strip().lower()
+        if low in ("true", "yes", "1"):
+            return True
+        if low in ("false", "no", "0"):
+            return False
+    raise ConfigError(f"{field_name!r} must be a boolean, got {val!r}")
 
 
 def load_config(path: str | Path = "taskdock.yml") -> Dict[str, Any]:
@@ -117,6 +132,38 @@ def load_config(path: str | Path = "taskdock.yml") -> Dict[str, Any]:
             "governance.releaseAfterDays must be strictly greater than remindAfterDays (>= 1)"
         )
 
+    raw_triage = gov_raw.get("bugTriage")
+    if raw_triage is None:
+        raw_triage = {}
+    elif not isinstance(raw_triage, dict):
+        raise ConfigError("'governance.bugTriage' must be a mapping")
+
+    triage_enabled = _as_bool(raw_triage.get("enabled"), False, "governance.bugTriage.enabled")
+    triage_include_in_portal = _as_bool(
+        raw_triage.get("includeInPortal"), True, "governance.bugTriage.includeInPortal"
+    )
+    triage_trigger_labels = _as_str_list(raw_triage.get("triggerLabels"), labels["bug"])
+    triage_commands = [
+        c.lower()
+        for c in _as_str_list(raw_triage.get("triageCommands"), DEFAULT_BUG_TRIAGE_COMMANDS)
+    ]
+    default_target_label = labels["available"][0] if labels["available"] else "status: available"
+    raw_target_label = raw_triage.get("targetLabel")
+    if raw_target_label is None:
+        triage_target_label = default_target_label
+    elif isinstance(raw_target_label, str) and raw_target_label.strip():
+        triage_target_label = raw_target_label.strip()
+    else:
+        raise ConfigError("'governance.bugTriage.targetLabel' must be a non-empty string")
+
+    bug_triage = {
+        "enabled": triage_enabled,
+        "triggerLabels": triage_trigger_labels,
+        "triageCommands": triage_commands,
+        "targetLabel": triage_target_label,
+        "includeInPortal": triage_include_in_portal,
+    }
+
     governance = {
         "claimCommands": [
             c.lower() for c in _as_str_list(gov_raw.get("claimCommands"), DEFAULT_CLAIM_COMMANDS)
@@ -128,6 +175,7 @@ def load_config(path: str | Path = "taskdock.yml") -> Dict[str, Any]:
         "remindAfterDays": remind_days,
         "releaseAfterDays": release_days,
         "labels": labels,
+        "bugTriage": bug_triage,
     }
 
     agent_raw = raw.get("agent") if isinstance(raw.get("agent"), dict) else {}
