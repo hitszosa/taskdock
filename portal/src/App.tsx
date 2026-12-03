@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { AlertCircle, Check } from 'lucide-react'
 import { Navbar } from './components/Navbar'
 import { HeroMetrics } from './components/HeroMetrics'
 import { RoadmapSection } from './components/RoadmapSection'
@@ -31,6 +32,7 @@ export function App() {
   const [activeTrack, setActiveTrack] = useState<string>('all')
   const [selectedTask, setSelectedTask] = useState<CommunityTask | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     const root = document.documentElement
@@ -41,6 +43,18 @@ export function App() {
       // ignore
     }
   }, [theme])
+
+  useEffect(() => {
+    document.documentElement.lang = locale
+  }, [locale])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     const base = import.meta.env.BASE_URL || '/'
@@ -79,9 +93,13 @@ export function App() {
 
   const notify = (msg: string) => {
     setToast(msg)
-    window.setTimeout(() => {
-      setToast((current) => (current === msg ? null : current))
-    }, 2400)
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current)
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null)
+      toastTimerRef.current = null
+    }, 2600)
   }
 
   const toggleLocale = () => {
@@ -116,16 +134,31 @@ export function App() {
   if (error) {
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
-        <div
-          className="max-w-md rounded-2xl border p-6 text-center"
-          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-        >
-          <p className="text-sm font-semibold" style={{ color: 'var(--fg)' }}>
+        <div className="td-card max-w-md rounded-2xl p-6 text-center">
+          <div
+            className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border"
+            style={{
+              backgroundColor: 'var(--adv-bg)',
+              borderColor: 'var(--adv-border)',
+              color: 'var(--adv-fg)',
+            }}
+          >
+            <AlertCircle className="h-5 w-5" />
+          </div>
+          <p className="mt-3 text-sm font-bold" style={{ color: 'var(--fg)' }}>
             {COPY[locale].loadError}
           </p>
-          <p className="mt-2 font-mono text-xs" style={{ color: 'var(--fg-muted)' }}>
+          <p className="mt-1.5 font-mono text-xs" style={{ color: 'var(--fg-muted)' }}>
             {error}
           </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-4 inline-flex items-center rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 cursor-pointer"
+            style={{ backgroundColor: 'var(--accent)' }}
+          >
+            {COPY[locale].retryAction}
+          </button>
         </div>
       </div>
     )
@@ -133,8 +166,14 @@ export function App() {
 
   if (!snapshot) {
     return (
-      <div className="flex min-h-screen items-center justify-center p-6">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-t-transparent" style={{ borderColor: 'var(--accent)' }} />
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 p-6">
+        <div
+          className="h-7 w-7 animate-spin rounded-full border-2 border-t-transparent"
+          style={{ borderColor: 'var(--accent)', borderTopColor: 'transparent' }}
+        />
+        <span className="font-mono text-xs tracking-wider uppercase" style={{ color: 'var(--fg-muted)' }}>
+          TaskDock
+        </span>
       </div>
     )
   }
@@ -142,16 +181,17 @@ export function App() {
   const claimCmd = snapshot.governance.claimCommands[0] || '/claim'
 
   return (
-    <div className="min-h-screen">
+    <div className="flex min-h-screen flex-col">
       <Navbar
         project={snapshot.project}
+        availableCount={snapshot.metrics.available}
         locale={locale}
         onToggleLocale={toggleLocale}
         theme={theme}
         onToggleTheme={toggleTheme}
       />
 
-      <main>
+      <main className="flex-1">
         <HeroMetrics snapshot={snapshot} locale={locale} />
         <RoadmapSection
           stages={snapshot.stages}
@@ -164,6 +204,7 @@ export function App() {
           tasks={snapshot.tasks}
           tracks={snapshot.tracks}
           repos={snapshot.project.repos}
+          primaryRepo={snapshot.project.primaryRepo}
           locale={locale}
           activeTrack={activeTrack}
           onSelectTrack={setActiveTrack}
@@ -181,6 +222,7 @@ export function App() {
 
       <TaskDrawer
         task={selectedTask}
+        tracks={snapshot.tracks}
         agent={snapshot.agent}
         claimCmd={claimCmd}
         locale={locale}
@@ -190,13 +232,26 @@ export function App() {
 
       {toast && (
         <div
-          className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-xl px-4 py-2 text-xs font-semibold text-white shadow-lg"
-          style={{ backgroundColor: 'var(--code-bg)' }}
+          role="status"
+          aria-live="polite"
+          className="td-toast-enter fixed bottom-6 left-1/2 z-50 flex max-w-[92vw] items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-2xl"
+          style={{
+            backgroundColor: 'var(--code-bg)',
+            borderColor: 'var(--code-border)',
+            color: 'var(--code-fg)',
+          }}
         >
-          {toast}
+          <span
+            className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
+            style={{ backgroundColor: 'rgba(16, 185, 129, 0.2)', color: '#34d399' }}
+          >
+            <Check className="h-3 w-3" />
+          </span>
+          <span className="truncate">{toast}</span>
         </div>
       )}
     </div>
   )
 }
+
 export default App
