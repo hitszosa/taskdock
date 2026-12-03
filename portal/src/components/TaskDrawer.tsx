@@ -96,7 +96,7 @@ export function TaskDrawer({
         <div className="mt-5 flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => copyText(claimCmd, t.toastClaimCopied)}
+            onClick={() => copyText(claimCmd, t.toastClaimCopied.replace('{cmd}', claimCmd))}
             className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold cursor-pointer"
             style={{
               backgroundColor: 'var(--surface-sub)',
@@ -254,7 +254,7 @@ export function TaskDrawer({
 
               <button
                 type="button"
-                onClick={() => copyText(promptText, t.toastPromptCopied)}
+                onClick={() => copyText(promptText, t.toastPromptCopied.replace('{num}', String(task.number)))}
                 className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
                 style={{ backgroundColor: 'var(--accent)' }}
               >

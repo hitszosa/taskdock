@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-03T16:11:37Z",
+  "generatedAt": "2026-12-03T16:46:43Z",
   "project": {
     "name": "TaskDock",
     "tagline": {
-      "zh-CN": "AI æ¶ä»£å¼æºç¤¾åºåä½å·¥ä½å°ï¼é¶æå¡å¨ä»»å¡å¤§åãè®¤é¢æ²»çä¸ Agent ä»»å¡å",
+      "zh-CN": "AI 时代开源社区协作工作台：零服务器任务大厅、认领治理与 Agent 任务包",
       "en": "AI-native open-source community workbench: zero-server task board, claim automation, and agent packs."
     },
     "locale": "zh-CN",
@@ -38,27 +38,27 @@
     "labels": {
       "available": [
         "status: available",
-        "ç¶æ: å¯è®¤é¢",
+        "状态: 可认领",
         "help wanted",
         "good first issue"
       ],
       "claimed": [
         "status: claimed",
-        "ç¶æ: å¼åä¸­"
+        "状态: 开发中"
       ],
       "blocked": [
         "status: blocked",
         "status: discussing",
-        "ç¶æ: é»å¡",
-        "ç¶æ: å¾è®¨è®º"
+        "状态: 阻塞",
+        "状态: 待讨论"
       ],
       "goodFirst": [
         "good first issue",
-        "é¾åº¦: æ°æåå¥½"
+        "难度: 新手友好"
       ],
       "advanced": [
         "difficulty: advanced",
-        "é¾åº¦: è¿é¶"
+        "难度: 进阶"
       ],
       "bug": [
         "bug"
@@ -85,11 +85,11 @@
     {
       "key": "engine",
       "label": {
-        "zh-CN": "å¼æä¸å·¥ä½æµ",
+        "zh-CN": "引擎与工作流",
         "en": "Engine & Workflows"
       },
       "description": {
-        "zh-CN": "éç½®è§£æãGitHub èåãè®¤é¢æ²»çä¸èªæå·¡æ£",
+        "zh-CN": "配置解析、GitHub 聚合、认领治理与自愈巡检",
         "en": "Config schema, snapshot generator, claim governance, and reconciler"
       },
       "total": 0,
@@ -100,11 +100,11 @@
     {
       "key": "portal",
       "label": {
-        "zh-CN": "éæé¨æ·",
+        "zh-CN": "静态门户",
         "en": "Static Portal"
       },
       "description": {
-        "zh-CN": "éç½®é©±å¨çä¸­è±åè¯­ä»»å¡å¤§åãè·¯çº¿å¾ä¸å¾½ç« å¢",
+        "zh-CN": "配置驱动的中英双语任务大厅、路线图与徽章墙",
         "en": "Config-driven bilingual task board, roadmap, and contributor badges"
       },
       "total": 0,
@@ -115,11 +115,11 @@
     {
       "key": "cli",
       "label": {
-        "zh-CN": "èææ¶ä¸ææ¡£",
+        "zh-CN": "脚手架与文档",
         "en": "CLI & Docs"
       },
       "description": {
-        "zh-CN": "ä¸é® init èææ¶ãPython åéèæ¬ä¸éç¨æå",
+        "zh-CN": "一键 init 脚手架、Python 回退脚本与采用指南",
         "en": "Zero-dependency init CLI, Python fallback, and adoption docs"
       },
       "total": 0,
@@ -131,13 +131,13 @@
   "stages": [
     {
       "id": "v0.1",
-      "tag": "v0.1 Â· MVP",
+      "tag": "v0.1 · MVP",
       "title": {
-        "zh-CN": "æ ¸å¿é­ç¯ä¸çº¿ä¸ Dogfooding",
+        "zh-CN": "核心闭环上线与 Dogfooding",
         "en": "Core Loop & Self-Hosting"
       },
       "description": {
-        "zh-CN": "taskdock.yml éç½®ã5 ä¸ª Reusable Workflowsãåè¯­é¨æ·ä¸ä¸é® init",
+        "zh-CN": "taskdock.yml 配置、5 个 Reusable Workflows、双语门户与一键 init",
         "en": "Config schema, 5 reusable workflows, bilingual portal, and init CLI"
       },
       "status": "active",
@@ -151,13 +151,13 @@
     },
     {
       "id": "v0.2",
-      "tag": "v0.2 Â· Ecosystem",
+      "tag": "v0.2 · Ecosystem",
       "title": {
-        "zh-CN": "Bug èªå¨è½¬ä»»å¡ä¸æè°æ ·æ¿æ¥å¥",
+        "zh-CN": "Bug 自动转任务与旗舰样板接入",
         "en": "Bug-to-Task & Showcase Migration"
       },
       "description": {
-        "zh-CN": "å¯é Bug èªå¨å¥å¤§åãç¬ç«ä»»å¡ CLI ä¸ OH-MY-HITA æ ·æ¿è¿ç§»",
+        "zh-CN": "可选 Bug 自动入大厅、独立任务 CLI 与 OH-MY-HITA 样板迁移",
         "en": "Optional bug triage workflow, standalone task CLI, and OH-MY-HITA showcase"
       },
       "status": "planned",

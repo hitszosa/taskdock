@@ -37,6 +37,13 @@ class YamlLiteTest(unittest.TestCase):
         with self.assertRaises(YamlParseError):
             loads("a:\n\tb: 1\n")
 
+    def test_preserves_utf8_in_double_quoted_strings(self):
+        doc = 'tagline: "AI 时代 · 工作台"\nlabel: "状态: 可认领"\nescaped: "line1\\nline2"\n'
+        parsed = loads(doc)
+        self.assertEqual(parsed["tagline"], "AI 时代 · 工作台")
+        self.assertEqual(parsed["label"], "状态: 可认领")
+        self.assertEqual(parsed["escaped"], "line1\nline2")
+
 
 class ConfigTest(unittest.TestCase):
     def test_repo_root_config_is_valid(self):

@@ -87,7 +87,15 @@ def _parse_scalar(raw: str) -> Any:
     ):
         if len(val) >= 2:
             if val[0] == '"':
-                return bytes(val[1:-1], "utf-8").decode("unicode_escape")
+                try:
+                    return json.loads(val)
+                except json.JSONDecodeError:
+                    inner = val[1:-1]
+                    return re.sub(
+                        r"\\([nrt\"\\])",
+                        lambda m: {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}[m.group(1)],
+                        inner,
+                    )
             return val[1:-1].replace("''", "'")
     if re.fullmatch(r"-?\d+", val):
         return int(val)

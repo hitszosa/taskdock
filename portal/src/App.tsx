@@ -104,7 +104,7 @@ export function App() {
     if (!snapshot) return
     const claimCmd = snapshot.governance.claimCommands[0] || '/claim'
     const text = buildAgentPrompt(task, snapshot.agent, locale, 'pure', claimCmd)
-    const msg = COPY[locale].toastPromptCopied
+    const msg = COPY[locale].toastPromptCopied.replace('{num}', String(task.number))
     try {
       await navigator.clipboard.writeText(text)
     } catch {
