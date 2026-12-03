@@ -1,0 +1,24 @@
+{
+  "name": "taskdock",
+  "version": "0.1.0",
+  "description": "Zero-dependency CLI to initialize TaskDock AI-native community workbench in any GitHub repository.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "taskdock": "./bin/taskdock.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "open-source",
+    "community",
+    "github-actions",
+    "ai-agent",
+    "task-board"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kajimi16/taskdock.git"
+  }
+}

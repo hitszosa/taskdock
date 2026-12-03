@@ -1,0 +1,16 @@
+name: TaskDock Stale Claims
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  stale:
+    uses: ./.github/workflows/reusable-stale-claims.yml
+    secrets: inherit

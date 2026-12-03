@@ -1,0 +1,45 @@
+name: TaskDock CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  test-all:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: portal/package-lock.json
+
+      - name: Validate taskdock.yml and run engine tests
+        run: |
+          python3 -B engine/config.py --check taskdock.yml
+          python3 -B -m unittest discover -s engine/tests -v
+          python3 -B engine/pii_guard.py --all --config taskdock.yml
+
+      - name: Test zero-dependency init CLI & Python fallback
+        run: node cli/test_cli.mjs
+
+      - name: Build portal
+        working-directory: portal
+        env:
+          VITE_BASE_PATH: /taskdock/
+        run: |
+          npm ci
+          npm run build

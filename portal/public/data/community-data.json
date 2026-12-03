@@ -1,0 +1,174 @@
+{
+  "schema": 1,
+  "generatedAt": "2026-12-03T16:11:37Z",
+  "project": {
+    "name": "TaskDock",
+    "tagline": {
+      "zh-CN": "AI æ¶ä»£å¼æºç¤¾åºåä½å·¥ä½å°ï¼é¶æå¡å¨ä»»å¡å¤§åãè®¤é¢æ²»çä¸ Agent ä»»å¡å",
+      "en": "AI-native open-source community workbench: zero-server task board, claim automation, and agent packs."
+    },
+    "locale": "zh-CN",
+    "accentColor": "#2563EB",
+    "basePath": "/taskdock/",
+    "logo": null,
+    "repos": [
+      "kajimi16/taskdock"
+    ],
+    "primaryRepo": "kajimi16/taskdock",
+    "links": {
+      "docs": "https://github.com/kajimi16/taskdock#readme",
+      "discussions": "https://github.com/kajimi16/taskdock/discussions",
+      "releases": "https://github.com/kajimi16/taskdock/releases"
+    }
+  },
+  "governance": {
+    "claimCommands": [
+      "/claim",
+      "/认领",
+      "/领"
+    ],
+    "unclaimCommands": [
+      "/unclaim",
+      "/取消认领",
+      "/释放",
+      "/放弃"
+    ],
+    "remindAfterDays": 7,
+    "releaseAfterDays": 10,
+    "labels": {
+      "available": [
+        "status: available",
+        "ç¶æ: å¯è®¤é¢",
+        "help wanted",
+        "good first issue"
+      ],
+      "claimed": [
+        "status: claimed",
+        "ç¶æ: å¼åä¸­"
+      ],
+      "blocked": [
+        "status: blocked",
+        "status: discussing",
+        "ç¶æ: é»å¡",
+        "ç¶æ: å¾è®¨è®º"
+      ],
+      "goodFirst": [
+        "good first issue",
+        "é¾åº¦: æ°æåå¥½"
+      ],
+      "advanced": [
+        "difficulty: advanced",
+        "é¾åº¦: è¿é¶"
+      ],
+      "bug": [
+        "bug"
+      ]
+    }
+  },
+  "agent": {
+    "guideFiles": [
+      "AGENTS.md",
+      "CONTRIBUTING.md"
+    ],
+    "prTemplate": ".github/pull_request_template.md",
+    "defaultVerifyCmd": "python3 -B -m unittest discover -s engine/tests -v"
+  },
+  "metrics": {
+    "totalTasks": 0,
+    "available": 0,
+    "claimed": 0,
+    "blocked": 0,
+    "done": 0,
+    "contributors": 0
+  },
+  "tracks": [
+    {
+      "key": "engine",
+      "label": {
+        "zh-CN": "å¼æä¸å·¥ä½æµ",
+        "en": "Engine & Workflows"
+      },
+      "description": {
+        "zh-CN": "éç½®è§£æãGitHub èåãè®¤é¢æ²»çä¸èªæå·¡æ£",
+        "en": "Config schema, snapshot generator, claim governance, and reconciler"
+      },
+      "total": 0,
+      "available": 0,
+      "claimed": 0,
+      "done": 0
+    },
+    {
+      "key": "portal",
+      "label": {
+        "zh-CN": "éæé¨æ·",
+        "en": "Static Portal"
+      },
+      "description": {
+        "zh-CN": "éç½®é©±å¨çä¸­è±åè¯­ä»»å¡å¤§åãè·¯çº¿å¾ä¸å¾½ç« å¢",
+        "en": "Config-driven bilingual task board, roadmap, and contributor badges"
+      },
+      "total": 0,
+      "available": 0,
+      "claimed": 0,
+      "done": 0
+    },
+    {
+      "key": "cli",
+      "label": {
+        "zh-CN": "èææ¶ä¸ææ¡£",
+        "en": "CLI & Docs"
+      },
+      "description": {
+        "zh-CN": "ä¸é® init èææ¶ãPython åéèæ¬ä¸éç¨æå",
+        "en": "Zero-dependency init CLI, Python fallback, and adoption docs"
+      },
+      "total": 0,
+      "available": 0,
+      "claimed": 0,
+      "done": 0
+    }
+  ],
+  "stages": [
+    {
+      "id": "v0.1",
+      "tag": "v0.1 Â· MVP",
+      "title": {
+        "zh-CN": "æ ¸å¿é­ç¯ä¸çº¿ä¸ Dogfooding",
+        "en": "Core Loop & Self-Hosting"
+      },
+      "description": {
+        "zh-CN": "taskdock.yml éç½®ã5 ä¸ª Reusable Workflowsãåè¯­é¨æ·ä¸ä¸é® init",
+        "en": "Config schema, 5 reusable workflows, bilingual portal, and init CLI"
+      },
+      "status": "active",
+      "tracks": [
+        "cli",
+        "engine",
+        "portal"
+      ],
+      "done": 0,
+      "total": 0
+    },
+    {
+      "id": "v0.2",
+      "tag": "v0.2 Â· Ecosystem",
+      "title": {
+        "zh-CN": "Bug èªå¨è½¬ä»»å¡ä¸æè°æ ·æ¿æ¥å¥",
+        "en": "Bug-to-Task & Showcase Migration"
+      },
+      "description": {
+        "zh-CN": "å¯é Bug èªå¨å¥å¤§åãç¬ç«ä»»å¡ CLI ä¸ OH-MY-HITA æ ·æ¿è¿ç§»",
+        "en": "Optional bug triage workflow, standalone task CLI, and OH-MY-HITA showcase"
+      },
+      "status": "planned",
+      "tracks": [
+        "cli",
+        "engine"
+      ],
+      "done": 0,
+      "total": 0
+    }
+  ],
+  "tasks": [],
+  "contributors": []
+}

@@ -1,0 +1,49 @@
+name: TaskDock Reusable Reconcile
+
+on:
+  workflow_call:
+    inputs:
+      config_path:
+        description: Path to taskdock.yml in the caller repository
+        required: false
+        type: string
+        default: taskdock.yml
+      taskdock_ref:
+        description: TaskDock release tag or branch to execute
+        required: false
+        type: string
+        default: v0.1
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: caller
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: kajimi16/taskdock
+          ref: ${{ inputs.taskdock_ref }}
+          path: taskdock-core
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Reconcile task claim labels
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 -B taskdock-core/engine/reconcile.py \
+            --config "caller/${{ inputs.config_path }}" \
+            --repo "${{ github.repository }}" \
+            --apply

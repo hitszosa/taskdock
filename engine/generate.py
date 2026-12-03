@@ -1,0 +1,505 @@
+"""Config-driven GitHub snapshot generator producing community-data.json (schema v1)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from engine.config import load_config
+
+DEFAULT_OUTPUT = os.path.join("portal", "public", "data", "community-data.json")
+
+_LINKED_TASK_RE = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+"
+    r"(?:(?:https://github\.com/(?P<url_repo>[\w.-]+/[\w.-]+)/issues/)"
+    r"|(?:(?P<short_repo>[\w.-]+/[\w.-]+)?#))(?P<number>\d+)\b",
+    re.IGNORECASE,
+)
+
+# 4-section human-readable Markdown headings (supports zh-CN and English)
+_GOAL_HEADINGS = ("背景与目标", "任务背景与目标", "背景", "目标", "goal", "background", "objective", "context")
+_ENTRY_HEADINGS = ("推荐入口", "推荐入口文件", "入口文件", "files", "entry files", "entrypoints", "entries")
+_CHECKLIST_HEADINGS = ("验收标准", "验收清单", "完成定义", "checklist", "acceptance criteria", "definition of done", "dod")
+_VERIFY_HEADINGS = ("验证命令", "本地验证命令", "测试命令", "verify", "verification", "test command", "commands")
+
+
+def api_get(repo: str, path: str, token: Optional[str]) -> Any:
+    url = f"https://api.github.com/repos/{repo}{path}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "taskdock-generator/0.1",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="ignore")
+        raise RuntimeError(f"GitHub API {exc.code} for {repo}{path}: {body[:200]}") from exc
+
+
+def parse_sections(body: str) -> Dict[str, str]:
+    """Extract normalized 4 sections from a Markdown issue body."""
+    sections: Dict[str, List[str]] = {"goal": [], "entries": [], "checklist": [], "verify": []}
+    current: Optional[str] = None
+    for raw in (body or "").splitlines():
+        line = raw.strip()
+        heading_match = re.match(r"^#{1,4}\s+(.+?)\s*$", line)
+        if heading_match:
+            title = heading_match.group(1).strip().rstrip("：:").lower()
+            if any(k in title for k in _GOAL_HEADINGS):
+                current = "goal"
+                continue
+            if any(k in title for k in _ENTRY_HEADINGS):
+                current = "entries"
+                continue
+            if any(k in title for k in _CHECKLIST_HEADINGS):
+                current = "checklist"
+                continue
+            if any(k in title for k in _VERIFY_HEADINGS):
+                current = "verify"
+                continue
+            current = None
+            continue
+        if current:
+            sections[current].append(raw)
+    return {k: "\n".join(v).strip() for k, v in sections.items()}
+
+
+def parse_entries(raw: str) -> List[str]:
+    entries: List[str] = []
+    for line in (raw or "").splitlines():
+        cleaned = re.sub(r"^[-*•]\s*", "", line.strip())
+        if not cleaned or cleaned.startswith("<!--"):
+            continue
+        cleaned = re.sub(r"^`([^`]+)`$", r"\1", cleaned)
+        entries.append(cleaned)
+    return entries
+
+
+def parse_checklist(raw: str) -> List[str]:
+    items: List[str] = []
+    for line in (raw or "").splitlines():
+        cleaned = re.sub(r"^[-*•]\s*(\[[ xX]\])?\s*", "", line.strip())
+        if cleaned and not cleaned.startswith("<!--"):
+            items.append(cleaned)
+    return items
+
+
+def parse_verify_cmd(raw: str) -> str:
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    fence = re.search(r"```(?:[a-zA-Z0-9_-]+)?\s*\n(.*?)\n```", text, re.S)
+    if fence:
+        return fence.group(1).strip()
+    inline = re.search(r"`([^`]+)`", text)
+    if inline:
+        return inline.group(1).strip()
+    return "\n".join(ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("<!--")).strip()
+
+
+def infer_track(labels: List[str], title: str, body: str, tracks: List[Dict[str, Any]]) -> str:
+    label_set = {lb.lower() for lb in labels}
+    for tr in tracks:
+        for cand in tr.get("labels", []):
+            if cand.lower() in label_set:
+                return tr["key"]
+    haystack = f"{title}\n{body}".lower()
+    for tr in tracks:
+        for kw in tr.get("keywords", []):
+            if kw.lower() in haystack:
+                return tr["key"]
+    return tracks[0]["key"] if tracks else "general"
+
+
+def infer_difficulty(labels: List[str], gov_labels: Dict[str, List[str]]) -> str:
+    label_set = {lb.lower() for lb in labels}
+    for cand in gov_labels.get("goodFirst", []):
+        if cand.lower() in label_set:
+            return "good-first"
+    for cand in gov_labels.get("advanced", []):
+        if cand.lower() in label_set:
+            return "advanced"
+    return "standard"
+
+
+def infer_status(state: str, labels: List[str], assignees: List[str], gov_labels: Dict[str, List[str]]) -> str:
+    if state == "closed":
+        return "done"
+    label_set = {lb.lower() for lb in labels}
+    if any(cand.lower() in label_set for cand in gov_labels.get("blocked", [])):
+        return "blocked"
+    if assignees or any(cand.lower() in label_set for cand in gov_labels.get("claimed", [])):
+        return "claimed"
+    return "available"
+
+
+def issue_to_task(
+    issue: Dict[str, Any],
+    repo: str,
+    cfg: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    if "pull_request" in issue:
+        return None
+    raw_title = (issue.get("title") or "").strip()
+    labels = [lb.get("name", "") for lb in (issue.get("labels") or []) if lb.get("name")]
+    assignees_raw = issue.get("assignees") or []
+    assignees = [a.get("login", "") for a in assignees_raw if a.get("login")]
+
+    gov_labels = cfg["governance"]["labels"]
+    label_set = {lb.lower() for lb in labels}
+    is_bug = any(b.lower() in label_set for b in gov_labels.get("bug", ["bug"])) or raw_title.lower().startswith("[bug]")
+
+    # Keep community board focused on tasks, bugs, or explicitly labeled issues;
+    # open unlabeled discussion noise does not clutter if not labeled, unless open with task labels or explicit [Task] prefix.
+    has_task_signal = (
+        is_bug
+        or raw_title.startswith(("[Task]", "[task]", "[任务]", "[Bug]", "[bug]"))
+        or any(
+            cand.lower() in label_set
+            for group in ("available", "claimed", "blocked", "goodFirst", "advanced")
+            for cand in gov_labels.get(group, [])
+        )
+        or any(
+            cand.lower() in label_set
+            for tr in cfg["tracks"]
+            for cand in tr.get("labels", [])
+        )
+        or bool(assignees)
+    )
+    if not has_task_signal:
+        return None
+
+    clean_title = re.sub(r"^\[(Task|task|任务|Bug|bug)\]\s*:?\s*", "", raw_title).strip() or raw_title
+    body = issue.get("body") or ""
+    parsed = parse_sections(body)
+    goal = parsed["goal"] or "\n".join(body.splitlines()[:6]).strip()
+    summary = next((ln.strip() for ln in goal.splitlines() if ln.strip()), clean_title)[:220]
+    entries = parse_entries(parsed["entries"])
+    checklist = parse_checklist(parsed["checklist"])
+    verify_cmd = parse_verify_cmd(parsed["verify"]) or cfg["agent"].get("defaultVerifyCmd", "")
+
+    track = infer_track(labels, clean_title, body, cfg["tracks"])
+    difficulty = infer_difficulty(labels, gov_labels)
+    status = infer_status(issue.get("state", "open"), labels, assignees, gov_labels)
+
+    return {
+        "number": issue["number"],
+        "repo": repo,
+        "repoShort": repo.split("/")[-1],
+        "kind": "bug" if is_bug else "task",
+        "title": clean_title,
+        "rawTitle": raw_title,
+        "url": issue.get("html_url", f"https://github.com/{repo}/issues/{issue['number']}"),
+        "commentUrl": issue.get("html_url", f"https://github.com/{repo}/issues/{issue['number']}") + "#new_comment_field",
+        "state": issue.get("state", "open"),
+        "status": status,
+        "track": track,
+        "difficulty": difficulty,
+        "summary": summary,
+        "goal": goal,
+        "entries": entries,
+        "checklist": checklist,
+        "verifyCmd": verify_cmd,
+        "labels": labels,
+        "assignees": [
+            {
+                "login": a.get("login", ""),
+                "avatarUrl": a.get("avatar_url", ""),
+                "url": a.get("html_url", f"https://github.com/{a.get('login', '')}"),
+            }
+            for a in assignees_raw
+            if a.get("login")
+        ],
+        "comments": issue.get("comments", 0),
+        "createdAt": issue.get("created_at", ""),
+        "updatedAt": issue.get("updated_at", ""),
+    }
+
+
+def merged_pr_context(
+    pr: Dict[str, Any],
+    tasks_by_key: Dict[Tuple[str, int], Dict[str, Any]],
+    default_repo: str,
+) -> Tuple[set[str], set[str]]:
+    base_repo = (((pr.get("base") or {}).get("repo") or {}).get("full_name") or default_repo).lower()
+    tracks: set[str] = set()
+    repos: set[str] = set()
+    for m in _LINKED_TASK_RE.finditer(pr.get("body") or ""):
+        repo = (m.group("url_repo") or m.group("short_repo") or base_repo).lower()
+        task = tasks_by_key.get((repo, int(m.group("number"))))
+        if task:
+            repos.add(repo)
+            if task.get("track"):
+                tracks.add(task["track"])
+    if not repos:
+        repos.add(base_repo)
+    return tracks, repos
+
+
+def compute_badges(merged_prs: int, tracks: set[str], repos: set[str]) -> List[str]:
+    badges: List[str] = []
+    if merged_prs >= 1:
+        badges.append("first-merge")
+    if len(tracks) >= 2:
+        badges.append("multi-track")
+    if len(repos) >= 2:
+        badges.append("cross-repo")
+    if merged_prs >= 5:
+        badges.append("core-builder")
+    return badges
+
+
+def merge_contributors(
+    raw_contribs: List[Dict[str, Any]],
+    closed_prs: List[Dict[str, Any]],
+    tasks: List[Dict[str, Any]],
+    default_repo: str,
+) -> List[Dict[str, Any]]:
+    merged_by_user: Dict[str, int] = {}
+    profiles: Dict[str, Dict[str, str]] = {}
+    tracks_by_user: Dict[str, set[str]] = {}
+    repos_by_user: Dict[str, set[str]] = {}
+    tasks_by_key = {(t.get("repo", default_repo).lower(), t["number"]): t for t in tasks}
+
+    for pr in closed_prs:
+        user = pr.get("user") or {}
+        login = user.get("login")
+        if not pr.get("merged_at") or not login or user.get("type") == "Bot":
+            continue
+        merged_by_user[login] = merged_by_user.get(login, 0) + 1
+        linked_tracks, linked_repos = merged_pr_context(pr, tasks_by_key, default_repo)
+        tracks_by_user.setdefault(login, set()).update(linked_tracks)
+        repos_by_user.setdefault(login, set()).update(linked_repos)
+        profiles.setdefault(
+            login,
+            {
+                "avatarUrl": user.get("avatar_url", ""),
+                "url": user.get("html_url", f"https://github.com/{login}"),
+            },
+        )
+
+    contributors: List[Dict[str, Any]] = []
+    seen = set()
+    for c in raw_contribs:
+        login = c.get("login")
+        if not login or c.get("type") == "Bot" or login in seen:
+            continue
+        seen.add(login)
+        merged = merged_by_user.get(login, 0)
+        u_tracks = tracks_by_user.get(login, set())
+        u_repos = repos_by_user.get(login, set())
+        contributors.append(
+            {
+                "login": login,
+                "avatarUrl": c.get("avatar_url", ""),
+                "url": c.get("html_url", f"https://github.com/{login}"),
+                "commits": c.get("contributions", 0),
+                "mergedPrs": merged,
+                "tracks": sorted(u_tracks),
+                "badges": compute_badges(merged, u_tracks, u_repos),
+            }
+        )
+
+    for login in sorted(set(merged_by_user) - seen):
+        merged = merged_by_user[login]
+        u_tracks = tracks_by_user.get(login, set())
+        u_repos = repos_by_user.get(login, set())
+        prof = profiles.get(login, {})
+        contributors.append(
+            {
+                "login": login,
+                "avatarUrl": prof.get("avatarUrl", ""),
+                "url": prof.get("url", f"https://github.com/{login}"),
+                "commits": 0,
+                "mergedPrs": merged,
+                "tracks": sorted(u_tracks),
+                "badges": compute_badges(merged, u_tracks, u_repos),
+            }
+        )
+
+    contributors.sort(key=lambda x: (-x["mergedPrs"], -x["commits"], x["login"].lower()))
+    return contributors
+
+
+def compute_stages(cfg: Dict[str, Any], tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    stages: List[Dict[str, Any]] = []
+    for st in cfg.get("roadmap", []):
+        st_tracks = set(st.get("tracks") or [])
+        subset = [t for t in tasks if not st_tracks or t["track"] in st_tracks]
+        done = sum(1 for t in subset if t["status"] == "done")
+        stages.append(
+            {
+                "id": st["id"],
+                "tag": st["tag"],
+                "title": st["title"],
+                "description": st["description"],
+                "status": st["status"],
+                "tracks": sorted(st_tracks),
+                "done": done,
+                "total": len(subset),
+            }
+        )
+    return stages
+
+
+def build_snapshot_from_raw(
+    cfg: Dict[str, Any],
+    issues_by_repo: Dict[str, List[Dict[str, Any]]],
+    prs_by_repo: Dict[str, List[Dict[str, Any]]],
+    contribs_by_repo: Dict[str, List[Dict[str, Any]]],
+) -> Dict[str, Any]:
+    primary_repo = cfg["project"]["primaryRepo"]
+    tasks: List[Dict[str, Any]] = []
+    all_closed_prs: List[Dict[str, Any]] = []
+    merged_contribs: Dict[str, Dict[str, Any]] = {}
+
+    for repo in cfg["project"]["repos"]:
+        for it in issues_by_repo.get(repo, []):
+            task = issue_to_task(it, repo, cfg)
+            if task is not None:
+                tasks.append(task)
+        for pr in prs_by_repo.get(repo, []):
+            pr_copy = dict(pr)
+            pr_copy.setdefault("base", {"repo": {"full_name": repo}})
+            all_closed_prs.append(pr_copy)
+        for c in contribs_by_repo.get(repo, []):
+            login = c.get("login")
+            if not login or c.get("type") == "Bot":
+                continue
+            if login not in merged_contribs:
+                merged_contribs[login] = dict(c)
+            else:
+                merged_contribs[login]["contributions"] = (
+                    merged_contribs[login].get("contributions", 0) + c.get("contributions", 0)
+                )
+
+    repo_order = {r: i for i, r in enumerate(cfg["project"]["repos"])}
+    tasks.sort(key=lambda t: (repo_order.get(t["repo"], 999), t["number"]))
+
+    raw_contribs = sorted(merged_contribs.values(), key=lambda c: -c.get("contributions", 0))
+    contributors = merge_contributors(raw_contribs, all_closed_prs, tasks, primary_repo)
+
+    tracks_summary = []
+    for tr in cfg["tracks"]:
+        subset = [t for t in tasks if t["track"] == tr["key"]]
+        tracks_summary.append(
+            {
+                "key": tr["key"],
+                "label": tr["label"],
+                "description": tr["description"],
+                "total": len(subset),
+                "available": sum(1 for t in subset if t["status"] == "available"),
+                "claimed": sum(1 for t in subset if t["status"] == "claimed"),
+                "done": sum(1 for t in subset if t["status"] == "done"),
+            }
+        )
+
+    return {
+        "schema": 1,
+        "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "project": cfg["project"],
+        "governance": cfg["governance"],
+        "agent": cfg["agent"],
+        "metrics": {
+            "totalTasks": len(tasks),
+            "available": sum(1 for t in tasks if t["status"] == "available"),
+            "claimed": sum(1 for t in tasks if t["status"] == "claimed"),
+            "blocked": sum(1 for t in tasks if t["status"] == "blocked"),
+            "done": sum(1 for t in tasks if t["status"] == "done"),
+            "contributors": len(contributors),
+        },
+        "tracks": tracks_summary,
+        "stages": compute_stages(cfg, tasks),
+        "tasks": tasks,
+        "contributors": contributors,
+    }
+
+
+def fetch_from_github(cfg: Dict[str, Any], token: Optional[str]) -> Dict[str, Any]:
+    primary_repo = cfg["project"]["primaryRepo"]
+    issues_by_repo: Dict[str, List[Dict[str, Any]]] = {}
+    prs_by_repo: Dict[str, List[Dict[str, Any]]] = {}
+    contribs_by_repo: Dict[str, List[Dict[str, Any]]] = {}
+
+    for repo in cfg["project"]["repos"]:
+        raw_issues: List[Dict[str, Any]] = []
+        page = 1
+        try:
+            while True:
+                batch = api_get(repo, f"/issues?state=all&per_page=100&page={page}", token)
+                if not batch:
+                    break
+                raw_issues.extend(batch)
+                if len(batch) < 100:
+                    break
+                page += 1
+        except Exception as exc:
+            if repo == primary_repo:
+                raise
+            print(f"WARN: skip {repo} issues: {exc}", file=sys.stderr)
+            continue
+
+        issues_by_repo[repo] = raw_issues
+        try:
+            prs_by_repo[repo] = api_get(repo, "/pulls?state=closed&per_page=100", token) or []
+        except Exception:
+            prs_by_repo[repo] = []
+        try:
+            contribs_by_repo[repo] = api_get(repo, "/contributors?per_page=30", token) or []
+        except Exception:
+            contribs_by_repo[repo] = []
+
+    return build_snapshot_from_raw(cfg, issues_by_repo, prs_by_repo, contribs_by_repo)
+
+
+def main(argv: List[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Generate TaskDock community-data.json snapshot")
+    parser.add_argument("--config", default="taskdock.yml", help="Path to taskdock.yml")
+    parser.add_argument("--output", default=DEFAULT_OUTPUT, help="Output JSON path")
+    parser.add_argument("--offline-fixture", default="", help="Optional offline JSON fixture path")
+    args = parser.parse_args(argv)
+
+    cfg = load_config(args.config)
+    if args.offline_fixture:
+        fixture = json.loads(Path(args.offline_fixture).read_text(encoding="utf-8"))
+        snapshot = build_snapshot_from_raw(
+            cfg,
+            fixture.get("issuesByRepo", {}),
+            fixture.get("prsByRepo", {}),
+            fixture.get("contribsByRepo", {}),
+        )
+    else:
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        snapshot = fetch_from_github(cfg, token)
+
+    out_path = Path(args.output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    m = snapshot["metrics"]
+    print(
+        f"taskdock generate: wrote {out_path} "
+        f"(tasks={m['totalTasks']}, available={m['available']}, claimed={m['claimed']}, contributors={m['contributors']})"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,131 @@
+schema: 1
+
+project:
+  name: TaskDock
+  tagline:
+    zh-CN: "AI 时代开源社区协作工作台：零服务器任务大厅、认领治理与 Agent 任务包"
+    en: "AI-native open-source community workbench: zero-server task board, claim automation, and agent packs."
+  locale: zh-CN
+  accentColor: "#2563EB"
+  basePath: /taskdock/
+  repos:
+    - kajimi16/taskdock
+  links:
+    docs: https://github.com/kajimi16/taskdock#readme
+    discussions: https://github.com/kajimi16/taskdock/discussions
+    releases: https://github.com/kajimi16/taskdock/releases
+
+governance:
+  claimCommands:
+    - /claim
+    - /认领
+    - /领
+  unclaimCommands:
+    - /unclaim
+    - /取消认领
+    - /释放
+    - /放弃
+  remindAfterDays: 7
+  releaseAfterDays: 10
+  labels:
+    available:
+      - "status: available"
+      - "状态: 可认领"
+      - "help wanted"
+      - "good first issue"
+    claimed:
+      - "status: claimed"
+      - "状态: 开发中"
+    blocked:
+      - "status: blocked"
+      - "status: discussing"
+      - "状态: 阻塞"
+      - "状态: 待讨论"
+    goodFirst:
+      - "good first issue"
+      - "难度: 新手友好"
+    advanced:
+      - "difficulty: advanced"
+      - "难度: 进阶"
+    bug:
+      - "bug"
+
+agent:
+  guideFiles:
+    - AGENTS.md
+    - CONTRIBUTING.md
+  prTemplate: .github/pull_request_template.md
+  defaultVerifyCmd: "python3 -B -m unittest discover -s engine/tests -v"
+
+tracks:
+  - key: engine
+    label:
+      zh-CN: "引擎与工作流"
+      en: "Engine & Workflows"
+    description:
+      zh-CN: "配置解析、GitHub 聚合、认领治理与自愈巡检"
+      en: "Config schema, snapshot generator, claim governance, and reconciler"
+    labels:
+      - "track: engine"
+      - "赛道: 引擎"
+    keywords:
+      - "engine/"
+      - ".github/workflows"
+      - "reconcile"
+  - key: portal
+    label:
+      zh-CN: "静态门户"
+      en: "Static Portal"
+    description:
+      zh-CN: "配置驱动的中英双语任务大厅、路线图与徽章墙"
+      en: "Config-driven bilingual task board, roadmap, and contributor badges"
+    labels:
+      - "track: portal"
+      - "赛道: 门户"
+    keywords:
+      - "portal/"
+      - "community-data.json"
+  - key: cli
+    label:
+      zh-CN: "脚手架与文档"
+      en: "CLI & Docs"
+    description:
+      zh-CN: "一键 init 脚手架、Python 回退脚本与采用指南"
+      en: "Zero-dependency init CLI, Python fallback, and adoption docs"
+    labels:
+      - "track: cli"
+      - "赛道: 脚手架"
+    keywords:
+      - "cli/"
+      - "scripts/"
+      - "README"
+
+roadmap:
+  - id: v0.1
+    tag: "v0.1 · MVP"
+    title:
+      zh-CN: "核心闭环上线与 Dogfooding"
+      en: "Core Loop & Self-Hosting"
+    description:
+      zh-CN: "taskdock.yml 配置、5 个 Reusable Workflows、双语门户与一键 init"
+      en: "Config schema, 5 reusable workflows, bilingual portal, and init CLI"
+    status: active
+    tracks:
+      - engine
+      - portal
+      - cli
+  - id: v0.2
+    tag: "v0.2 · Ecosystem"
+    title:
+      zh-CN: "Bug 自动转任务与旗舰样板接入"
+      en: "Bug-to-Task & Showcase Migration"
+    description:
+      zh-CN: "可选 Bug 自动入大厅、独立任务 CLI 与 OH-MY-HITA 样板迁移"
+      en: "Optional bug triage workflow, standalone task CLI, and OH-MY-HITA showcase"
+    status: planned
+    tracks:
+      - engine
+      - cli
+
+privacy:
+  blockedPatterns: []

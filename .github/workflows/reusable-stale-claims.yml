@@ -1,0 +1,119 @@
+name: TaskDock Reusable Stale Claims
+
+on:
+  workflow_call:
+    inputs:
+      config_path:
+        description: Path to taskdock.yml in the caller repository
+        required: false
+        type: string
+        default: taskdock.yml
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  check-stale-claims:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const now = Date.now();
+            const DAY_MS = 24 * 60 * 60 * 1000;
+            const MARKER = '<!-- taskdock-claim-stale-reminder -->';
+
+            let locale = 'en';
+            let remindDays = 7;
+            let releaseDays = 10;
+            let primaryAvail = 'status: available';
+            let primaryClaimed = 'status: claimed';
+
+            try {
+              const res = await github.rest.repos.getContent({ owner, repo, path: '${{ inputs.config_path }}' });
+              const raw = Buffer.from(res.data.content, 'base64').toString('utf-8');
+              const pickFirst = (key) => {
+                const m = raw.match(new RegExp(`^\\s*${key}:\\s*\\n(?:\\s+-\\s+(.*))`, 'm'));
+                return m ? m[1].trim().replace(/^["']|["']$/g, '') : null;
+              };
+              const locM = raw.match(/^\s*locale:\s*["']?(zh-CN|en)["']?/m);
+              if (locM) locale = locM[1];
+              const remM = raw.match(/^\s*remindAfterDays:\s*(\d+)/m);
+              if (remM) remindDays = parseInt(remM[1], 10);
+              const relM = raw.match(/^\s*releaseAfterDays:\s*(\d+)/m);
+              if (relM) releaseDays = parseInt(relM[1], 10);
+              primaryAvail = pickFirst('available') || primaryAvail;
+              primaryClaimed = pickFirst('claimed') || primaryClaimed;
+            } catch (_) {}
+
+            const zh = locale === 'zh-CN';
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: 'open', labels: primaryClaimed, per_page: 100
+            });
+
+            for (const issue of issues) {
+              if (issue.pull_request) continue;
+              const assignees = (issue.assignees || []).map(a => a.login);
+              if (assignees.length === 0) continue;
+
+              const timeline = await github.paginate(github.rest.issues.listEventsForTimeline, {
+                owner, repo, issue_number: issue.number, per_page: 100
+              });
+              const hasOpenPr = timeline.some(ev =>
+                ev.event === 'cross-referenced' &&
+                ev.source && ev.source.issue && ev.source.issue.pull_request && ev.source.issue.state === 'open'
+              );
+              if (hasOpenPr) continue;
+
+              let claimedAt = Date.parse(issue.created_at);
+              for (const ev of timeline) {
+                if (ev.event === 'labeled' && ev.label && ev.label.name === primaryClaimed && ev.created_at) {
+                  const ts = Date.parse(ev.created_at);
+                  if (ts > claimedAt) claimedAt = ts;
+                }
+              }
+
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number: issue.number, per_page: 100
+              });
+
+              let lastActivityAt = claimedAt;
+              let lastReminderAt = 0;
+              for (const c of comments) {
+                const ts = Date.parse(c.created_at);
+                if ((c.body || '').includes(MARKER)) {
+                  if (ts > lastReminderAt) lastReminderAt = ts;
+                  continue;
+                }
+                if (c.user && assignees.includes(c.user.login) && ts > lastActivityAt) {
+                  lastActivityAt = ts;
+                }
+              }
+
+              const inactiveDays = (now - lastActivityAt) / DAY_MS;
+              const mentions = assignees.map(a => `@${a}`).join(' ');
+
+              if (inactiveDays >= releaseDays) {
+                await github.rest.issues.removeAssignees({ owner, repo, issue_number: issue.number, assignees });
+                try {
+                  await github.rest.issues.removeLabel({ owner, repo, issue_number: issue.number, name: primaryClaimed });
+                } catch (err) { if (err.status !== 404) throw err; }
+                await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: [primaryAvail] });
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: issue.number,
+                  body: zh
+                    ? `⏰ ${mentions} 该任务认领后已超过 ${releaseDays} 天无关联 PR 或进展回复，已自动释放为 \`${primaryAvail}\`。如需继续可再次评论认领。`
+                    : `⏰ ${mentions} No linked PR or progress update after ${releaseDays} days; automatically released back to \`${primaryAvail}\`. Comment \`/claim\` to pick it back up.`
+                });
+              } else if (inactiveDays >= remindDays && lastReminderAt < lastActivityAt) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: issue.number,
+                  body: zh
+                    ? `${MARKER}\n👋 ${mentions} 友好提醒：此任务已认领满 ${remindDays} 天，暂未检测到关联 Open PR。如仍在推进请评论同步进展；若无暇继续可评论 \`/取消认领\` 提前释放（满 ${releaseDays} 天将自动释放）。`
+                    : `${MARKER}\n👋 ${mentions} Friendly check-in: this task has been claimed for ${remindDays} days with no linked Open PR yet. Post a quick update if still active, or comment \`/unclaim\` to release it (auto-releases at ${releaseDays}d).`
+                });
+              }
+            }

@@ -1,0 +1,81 @@
+name: TaskDock Reusable PR Hygiene
+
+on:
+  workflow_call:
+    inputs:
+      config_path:
+        description: Path to taskdock.yml in the caller repository
+        required: false
+        type: string
+        default: taskdock.yml
+      taskdock_ref:
+        description: TaskDock release tag or branch to execute
+        required: false
+        type: string
+        default: v0.1
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: amannn/action-semantic-pull-request@v5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            docs
+            refactor
+            perf
+            test
+            build
+            ci
+            chore
+            revert
+          requireScope: false
+
+  privacy-and-secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          path: caller
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: kajimi16/taskdock
+          ref: ${{ inputs.taskdock_ref }}
+          path: taskdock-core
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Scan secrets in PR commits (gitleaks)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          GITLEAKS_VERSION="8.24.2"
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          chmod +x /tmp/gitleaks
+          /tmp/gitleaks detect --source=caller --log-opts="${BASE_SHA}..${HEAD_SHA}" --no-banner --redact --exit-code 1
+
+      - name: Scan PII & blocked files via TaskDock pii_guard
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          cd caller
+          python3 -B ../taskdock-core/engine/pii_guard.py \
+            --config "${{ inputs.config_path }}" \
+            --diff-range "${BASE_SHA}...${HEAD_SHA}"

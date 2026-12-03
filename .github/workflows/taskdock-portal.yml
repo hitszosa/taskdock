@@ -1,0 +1,27 @@
+name: TaskDock Portal
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  issues:
+    types: [ opened, edited, closed, reopened, labeled, unlabeled, assigned, unassigned ]
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  issues: read
+  pull-requests: read
+
+jobs:
+  portal:
+    uses: ./.github/workflows/reusable-portal-publish.yml
+    with:
+      taskdock_ref: main
+      deploy: ${{ github.event_name != 'pull_request' }}
+    secrets: inherit

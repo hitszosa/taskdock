@@ -1,0 +1,206 @@
+name: TaskDock Reusable Claim
+
+on:
+  workflow_call:
+    inputs:
+      config_path:
+        description: Path to taskdock.yml in the caller repository
+        required: false
+        type: string
+        default: taskdock.yml
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  handle-claim:
+    if: ${{ !github.event.issue.pull_request }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue = context.payload.issue;
+            const comment = context.payload.comment;
+            if (!issue || !comment) return;
+
+            const sender = comment.user.login;
+            const body = (comment.body || '').trim();
+            const firstToken = (body.split(/\s+/)[0] || '').toLowerCase();
+
+            // Load config from caller repo via GitHub API (zero checkout overhead)
+            let locale = 'en';
+            let claimCmds = ['/claim', '/认领', '/领'];
+            let unclaimCmds = ['/unclaim', '/取消认领', '/释放', '/放弃'];
+            let availLabels = ['status: available', '状态: 可认领', 'help wanted', 'good first issue'];
+            let claimedLabels = ['status: claimed', '状态: 开发中'];
+            let blockedLabels = ['status: blocked', 'status: discussing', '状态: 阻塞', '状态: 待讨论'];
+            let guideFiles = ['AGENTS.md', 'CONTRIBUTING.md'];
+            let releaseDays = 10;
+            let remindDays = 7;
+
+            try {
+              const res = await github.rest.repos.getContent({
+                owner,
+                repo,
+                path: '${{ inputs.config_path }}'
+              });
+              const raw = Buffer.from(res.data.content, 'base64').toString('utf-8');
+              const pickList = (key) => {
+                const m = raw.match(new RegExp(`^\\s*${key}:\\s*\\n((?:\\s+-\\s+.*\\n?)+)`, 'm'));
+                if (!m) return null;
+                return m[1]
+                  .split('\n')
+                  .map(s => s.replace(/^\s*-\s*/, '').trim().replace(/^["']|["']$/g, ''))
+                  .filter(Boolean);
+              };
+              const locMatch = raw.match(/^\s*locale:\s*["']?(zh-CN|en)["']?/m);
+              if (locMatch) locale = locMatch[1];
+              const rdMatch = raw.match(/^\s*remindAfterDays:\s*(\d+)/m);
+              if (rdMatch) remindDays = parseInt(rdMatch[1], 10);
+              const relMatch = raw.match(/^\s*releaseAfterDays:\s*(\d+)/m);
+              if (relMatch) releaseDays = parseInt(relMatch[1], 10);
+
+              claimCmds = (pickList('claimCommands') || claimCmds).map(s => s.toLowerCase());
+              unclaimCmds = (pickList('unclaimCommands') || unclaimCmds).map(s => s.toLowerCase());
+              availLabels = pickList('available') || availLabels;
+              claimedLabels = pickList('claimed') || claimedLabels;
+              blockedLabels = pickList('blocked') || blockedLabels;
+              guideFiles = pickList('guideFiles') || guideFiles;
+            } catch (_) {
+              // Fallback cleanly to defaults
+            }
+
+            const isClaim = claimCmds.includes(firstToken);
+            const isUnclaim = unclaimCmds.includes(firstToken);
+            if (!isClaim && !isUnclaim) return;
+
+            const zh = /[\u4e00-\u9fff]/.test(firstToken) || locale === 'zh-CN';
+            const primaryAvail = availLabels[0];
+            const primaryClaimed = claimedLabels[0];
+            const labels = (issue.labels || []).map(l => l.name);
+            const assignees = (issue.assignees || []).map(a => a.login);
+
+            if (issue.state !== 'open') {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: issue.number,
+                body: zh
+                  ? `@${sender} 该任务已关闭，无法调整认领状态。`
+                  : `@${sender} This task is closed and its claim state cannot be changed.`
+              });
+              return;
+            }
+
+            const hasAny = (cands) => labels.some(l => cands.some(c => c.toLowerCase() === l.toLowerCase()));
+            const matchedLabels = (cands) => labels.filter(l => cands.some(c => c.toLowerCase() === l.toLowerCase()));
+
+            if (isClaim) {
+              if (hasAny(blockedLabels)) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: issue.number,
+                  body: zh
+                    ? `@${sender} 当前任务处于阻塞或待讨论状态，暂未开放认领。`
+                    : `@${sender} This task is currently blocked or under discussion and not open for claiming.`
+                });
+                return;
+              }
+              if (!hasAny(availLabels) && !hasAny(claimedLabels)) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: issue.number,
+                  body: zh
+                    ? `@${sender} 该 Issue 暂未标记为可认领任务（需包含 \`${primaryAvail}\`）。`
+                    : `@${sender} This issue is not marked as claimable yet (requires \`${primaryAvail}\`).`
+                });
+                return;
+              }
+              if (assignees.includes(sender)) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: issue.number,
+                  body: zh
+                    ? `@${sender} 你已经认领过这个任务了，完成后提交 PR 并写上 \`Closes #${issue.number}\` 即可。`
+                    : `@${sender} You have already claimed this task. Reference \`Closes #${issue.number}\` in your PR.`
+                });
+                return;
+              }
+              if (assignees.length > 0 || hasAny(claimedLabels)) {
+                const holder = assignees.length > 0 ? assignees.map(a => `@${a}`).join(', ') : (zh ? '其他贡献者' : 'another contributor');
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: issue.number,
+                  body: zh
+                    ? `@${sender} 这个任务目前正由 ${holder} 负责中（超过 ${releaseDays} 天无进展会自动释放）。`
+                    : `@${sender} This task is currently claimed by ${holder} (auto-releases after ${releaseDays} days of inactivity).`
+                });
+                return;
+              }
+
+              await github.rest.issues.addAssignees({ owner, repo, issue_number: issue.number, assignees: [sender] });
+              for (const lb of matchedLabels(availLabels)) {
+                if (['good first issue', 'help wanted'].includes(lb.toLowerCase())) continue;
+                try {
+                  await github.rest.issues.removeLabel({ owner, repo, issue_number: issue.number, name: lb });
+                } catch (err) {
+                  if (err.status !== 404) throw err;
+                }
+              }
+              await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: [primaryClaimed] });
+
+              const guideLinks = guideFiles
+                .map(f => `[${f}](https://github.com/${owner}/${repo}/blob/HEAD/${f})`)
+                .join(zh ? ' 与 ' : ' and ');
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: issue.number,
+                body: zh
+                  ? [
+                      `🎉 已将任务 #${issue.number} 分配给 @${sender}！`,
+                      ``,
+                      `- 动手前请阅读 ${guideLinks}，了解仓库规范与本地验证命令。`,
+                      `- 欢迎搭配 AI 编程代理完成开发，但提交 PR 前请完成本地测试并写上 \`Closes #${issue.number}\`。`,
+                      `- 如暂无法继续，评论 \`/取消认领\` 或 \`/unclaim\` 即可释放；${remindDays} 天无关联 PR 将提醒，${releaseDays} 天自动释放。`
+                    ].join('\n')
+                  : [
+                      `🎉 Assigned task #${issue.number} to @${sender}!`,
+                      ``,
+                      `- Before starting, please read ${guideLinks} for architecture boundaries and local verification commands.`,
+                      `- AI coding agents are welcome—please run the verification command locally and include \`Closes #${issue.number}\` in your PR.`,
+                      `- Comment \`/unclaim\` anytime to release it; inactive claims are nudged at ${remindDays}d and auto-released at ${releaseDays}d.`
+                    ].join('\n')
+              });
+            } else if (isUnclaim) {
+              let canUnclaim = assignees.includes(sender);
+              if (!canUnclaim) {
+                try {
+                  const perm = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username: sender });
+                  canUnclaim = ['admin', 'maintain', 'write'].includes(perm.data.permission);
+                } catch (_) {
+                  canUnclaim = false;
+                }
+              }
+              if (!canUnclaim) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: issue.number,
+                  body: zh
+                    ? `@${sender} 只有当前认领人或仓库维护者可以取消认领。`
+                    : `@${sender} Only the assignee or a repository maintainer can unclaim this task.`
+                });
+                return;
+              }
+              if (assignees.length > 0) {
+                await github.rest.issues.removeAssignees({ owner, repo, issue_number: issue.number, assignees });
+              }
+              for (const lb of matchedLabels(claimedLabels)) {
+                try {
+                  await github.rest.issues.removeLabel({ owner, repo, issue_number: issue.number, name: lb });
+                } catch (err) {
+                  if (err.status !== 404) throw err;
+                }
+              }
+              await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: [primaryAvail] });
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: issue.number,
+                body: zh
+                  ? `🔓 已释放任务 #${issue.number}，状态恢复为 \`${primaryAvail}\`。`
+                  : `🔓 Released task #${issue.number} back to \`${primaryAvail}\`.`
+              });
+            }

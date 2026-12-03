@@ -1,0 +1,19 @@
+name: TaskDock Reconciler
+
+on:
+  issues:
+    types: [ assigned, unassigned, labeled, unlabeled, closed, reopened ]
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  reconcile:
+    uses: ./.github/workflows/reusable-reconcile.yml
+    with:
+      taskdock_ref: main
+    secrets: inherit

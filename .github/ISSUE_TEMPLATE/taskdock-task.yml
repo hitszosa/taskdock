@@ -1,0 +1,58 @@
+name: "TaskDock Task / 社区任务"
+description: "Create a standardized AI-ready task with 4 sections (Goal / Entry Files / Checklist / Verify)."
+title: "[Task] "
+labels:
+  - "status: available"
+body:
+  - type: dropdown
+    id: track
+    attributes:
+      label: "Track / 所属赛道"
+      options:
+        - engine
+        - portal
+        - cli
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: "Goal / 背景与目标"
+      description: "Describe why this task matters and what outcome is expected."
+      value: |
+        ### 背景与目标 / Goal
+        <!-- Explain context and expected behavior -->
+    validations:
+      required: true
+  - type: textarea
+    id: entries
+    attributes:
+      label: "Entry Files / 推荐入口文件"
+      description: "List key files or directories contributors and AI agents should read first."
+      value: |
+        ### 推荐入口文件 / Entry Files
+        - `path/to/file`
+    validations:
+      required: true
+  - type: textarea
+    id: checklist
+    attributes:
+      label: "Checklist / 验收清单"
+      value: |
+        ### 验收标准 / Checklist
+        - [ ] Implementation matches task requirements
+        - [ ] Unit tests or integration smoke pass locally
+        - [ ] Privacy / secret scan (`pii_guard`) passes
+    validations:
+      required: true
+  - type: textarea
+    id: verify
+    attributes:
+      label: "Verify Command / 本地验证命令"
+      value: |
+        ### 本地验证命令 / Verify Command
+        ```sh
+        python3 -B -m unittest discover -s engine/tests -v
+        ```
+    validations:
+      required: true
