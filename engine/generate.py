@@ -7,8 +7,6 @@ import json
 import os
 import re
 import sys
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -17,6 +15,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from engine.config import load_config
+from engine.github_client import DEFAULT_MAX_PAGES, GitHubClient, resolve_token
 
 DEFAULT_OUTPUT = os.path.join("portal", "public", "data", "community-data.json")
 
@@ -35,23 +34,8 @@ _VERIFY_HEADINGS = ("验证命令", "本地验证命令", "测试命令", "verif
 
 
 def api_get(repo: str, path: str, token: Optional[str]) -> Any:
-    url = f"https://api.github.com/repos/{repo}{path}"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "taskdock-generator/0.1",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
-    )
-    if token:
-        req.add_header("Authorization", f"Bearer {token}")
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="ignore")
-        raise RuntimeError(f"GitHub API {exc.code} for {repo}{path}: {body[:200]}") from exc
+    client = GitHubClient(token="" if token is None else token, user_agent="taskdock-generator/0.1")
+    return client.get(client.repo_path(repo, path))
 
 
 def parse_sections(body: str) -> Dict[str, str]:
@@ -454,38 +438,54 @@ def build_snapshot_from_raw(
     }
 
 
-def fetch_from_github(cfg: Dict[str, Any], token: Optional[str]) -> Dict[str, Any]:
+def fetch_from_github(
+    cfg: Dict[str, Any],
+    token: Optional[str],
+    *,
+    cache_dir: Optional[str | Path] = None,
+    client: Optional[GitHubClient] = None,
+    max_pages: int = DEFAULT_MAX_PAGES,
+) -> Dict[str, Any]:
     primary_repo = cfg["project"]["primaryRepo"]
+    gh = client or GitHubClient(
+        token="" if token is None else token,
+        user_agent="taskdock-generator/0.1",
+        cache_dir=cache_dir,
+    )
     issues_by_repo: Dict[str, List[Dict[str, Any]]] = {}
     prs_by_repo: Dict[str, List[Dict[str, Any]]] = {}
     contribs_by_repo: Dict[str, List[Dict[str, Any]]] = {}
 
     for repo in cfg["project"]["repos"]:
-        raw_issues: List[Dict[str, Any]] = []
-        page = 1
         try:
-            while True:
-                batch = api_get(repo, f"/issues?state=all&per_page=100&page={page}", token)
-                if not batch:
-                    break
-                raw_issues.extend(batch)
-                if len(batch) < 100:
-                    break
-                page += 1
+            issues_by_repo[repo] = gh.get_paginated(
+                gh.repo_path(repo, "/issues"),
+                params={"state": "all", "per_page": 100},
+                max_pages=max_pages,
+            )
         except Exception as exc:
             if repo == primary_repo:
                 raise
             print(f"WARN: skip {repo} issues: {exc}", file=sys.stderr)
             continue
 
-        issues_by_repo[repo] = raw_issues
         try:
-            prs_by_repo[repo] = api_get(repo, "/pulls?state=closed&per_page=100", token) or []
-        except Exception:
+            prs_by_repo[repo] = gh.get_paginated(
+                gh.repo_path(repo, "/pulls"),
+                params={"state": "closed", "per_page": 100},
+                max_pages=max_pages,
+            )
+        except Exception as exc:
+            print(f"WARN: skip {repo} pulls: {exc}", file=sys.stderr)
             prs_by_repo[repo] = []
         try:
-            contribs_by_repo[repo] = api_get(repo, "/contributors?per_page=30", token) or []
-        except Exception:
+            contribs_by_repo[repo] = gh.get_paginated(
+                gh.repo_path(repo, "/contributors"),
+                params={"per_page": 100},
+                max_pages=max_pages,
+            )
+        except Exception as exc:
+            print(f"WARN: skip {repo} contributors: {exc}", file=sys.stderr)
             contribs_by_repo[repo] = []
 
     return build_snapshot_from_raw(cfg, issues_by_repo, prs_by_repo, contribs_by_repo)
@@ -496,6 +496,7 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--config", default="taskdock.yml", help="Path to taskdock.yml")
     parser.add_argument("--output", default=DEFAULT_OUTPUT, help="Output JSON path")
     parser.add_argument("--offline-fixture", default="", help="Optional offline JSON fixture path")
+    parser.add_argument("--cache-dir", default="", help="Optional directory for GitHub API ETag cache")
     args = parser.parse_args(argv)
 
     cfg = load_config(args.config)
@@ -508,8 +509,8 @@ def main(argv: List[str] | None = None) -> int:
             fixture.get("contribsByRepo", {}),
         )
     else:
-        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-        snapshot = fetch_from_github(cfg, token)
+        token = resolve_token()
+        snapshot = fetch_from_github(cfg, token, cache_dir=args.cache_dir or None)
 
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)

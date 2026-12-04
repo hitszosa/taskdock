@@ -2,14 +2,36 @@
 
 from __future__ import annotations
 
+import contextlib
+import email.message
+import io
+import json
+import os
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from typing import Any, Dict, List, Optional
+from unittest import mock
 
 from engine.config import ConfigError, load_config
-from engine.generate import build_snapshot_from_raw, issue_to_task, missing_sections, parse_sections
+from engine.generate import (
+    build_snapshot_from_raw,
+    fetch_from_github,
+    issue_to_task,
+    main as generate_main,
+    missing_sections,
+    parse_sections,
+)
+from engine.github_client import (
+    GitHubAPIError,
+    GitHubClient,
+    compute_retry_delay,
+    parse_link_header,
+    resolve_token,
+)
 from engine.pii_guard import check_filename, scan_text
-from engine.reconcile import plan_reconciliation
+from engine.reconcile import plan_reconciliation, reconcile_repo
 from engine.yaml_lite import YamlParseError, loads
 
 
@@ -368,6 +390,442 @@ class ReconcilerAndPiiTest(unittest.TestCase):
         self.assertIsNone(check_filename("README.md"))
         hits = scan_text("notes.txt", "my key github_pat_1234567890abcdefghij", [])
         self.assertEqual(len(hits), 1)
+
+
+def _make_headers(mapping: Optional[Dict[str, str]] = None) -> email.message.Message:
+    msg = email.message.Message()
+    for key, value in (mapping or {}).items():
+        msg[key] = value
+    return msg
+
+
+class _FakeHTTPResponse:
+    def __init__(
+        self,
+        body: Any = None,
+        *,
+        status: int = 200,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> None:
+        self.status = status
+        self.code = status
+        self.headers = _make_headers(headers)
+        if body is None:
+            self._raw = b""
+        elif isinstance(body, (bytes, bytearray)):
+            self._raw = bytes(body)
+        elif isinstance(body, str):
+            self._raw = body.encode("utf-8")
+        else:
+            self._raw = json.dumps(body).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._raw
+
+    def __enter__(self) -> "_FakeHTTPResponse":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        return False
+
+
+def _http_error(
+    url: str,
+    status: int,
+    body: str = "",
+    headers: Optional[Dict[str, str]] = None,
+) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(
+        url=url,
+        code=status,
+        msg=f"HTTP {status}",
+        hdrs=_make_headers(headers),
+        fp=io.BytesIO(body.encode("utf-8")),
+    )
+
+
+class GitHubClientTest(unittest.TestCase):
+    def setUp(self):
+        self.cfg = load_config(Path(__file__).resolve().parents[2] / "taskdock.yml")
+
+    def test_parse_link_header_handles_rfc8288_variants(self):
+        header = (
+            '<https://api.github.com/repos/a/b/issues?state=all&page=2>; rel="next", '
+            '<https://api.github.com/repos/a/b/issues?state=all&page=5>; rel="last", '
+            '<https://api.github.com/repos/a/b/issues?labels=bug,ui&page=1>; title="first, page"; rel=first'
+        )
+        parsed = parse_link_header(header)
+        self.assertEqual(parsed["next"], "https://api.github.com/repos/a/b/issues?state=all&page=2")
+        self.assertEqual(parsed["last"], "https://api.github.com/repos/a/b/issues?state=all&page=5")
+        self.assertEqual(parsed["first"], "https://api.github.com/repos/a/b/issues?labels=bug,ui&page=1")
+        self.assertEqual(parse_link_header(""), {})
+        self.assertEqual(parse_link_header(None), {})
+
+    def test_resolve_token_precedence_and_headers(self):
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "tok-primary", "GH_TOKEN": "tok-fallback"}, clear=True):
+            self.assertEqual(resolve_token(), "tok-primary")
+            self.assertEqual(resolve_token(""), None)
+            self.assertEqual(resolve_token("tok-explicit"), "tok-explicit")
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "tok-fallback"}, clear=True):
+            self.assertEqual(resolve_token(), "tok-fallback")
+
+        seen_headers: List[Dict[str, str]] = []
+
+        def fake_opener(req, timeout=None):
+            seen_headers.append({k.lower(): v for k, v in req.header_items()})
+            return _FakeHTTPResponse({"ok": True})
+
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "tok-env"}, clear=True):
+            client = GitHubClient(opener=fake_opener, user_agent="taskdock-test/1.0")
+            self.assertEqual(client.get("/repos/a/b"), {"ok": True})
+            self.assertEqual(seen_headers[0]["authorization"], "Bearer tok-env")
+            self.assertEqual(seen_headers[0]["accept"], "application/vnd.github+json")
+            self.assertEqual(seen_headers[0]["user-agent"], "taskdock-test/1.0")
+
+            # Cross-origin URL must not receive Authorization header
+            self.assertEqual(client.get("https://example.org/other"), {"ok": True})
+            self.assertNotIn("authorization", seen_headers[1])
+
+    def test_get_paginated_follows_link_headers_and_enforces_max_pages_and_cycle_guard(self):
+        pages = {
+            "https://api.github.com/repos/org/demo/issues?state=all&per_page=2": (
+                [{"number": 1}, {"number": 2}],
+                '<https://api.github.com/repos/org/demo/issues?state=all&per_page=2&page=2>; rel="next"',
+            ),
+            "https://api.github.com/repos/org/demo/issues?state=all&per_page=2&page=2": (
+                [{"number": 3}, {"number": 4}],
+                '<https://api.github.com/repos/org/demo/issues?state=all&per_page=2&page=3>; rel="next"',
+            ),
+            "https://api.github.com/repos/org/demo/issues?state=all&per_page=2&page=3": (
+                [{"number": 5}],
+                '<https://api.github.com/repos/org/demo/issues?state=all&per_page=2&page=2>; rel="prev"',
+            ),
+        }
+        requested: List[str] = []
+
+        def fake_opener(req, timeout=None):
+            requested.append(req.full_url)
+            body, link = pages[req.full_url]
+            return _FakeHTTPResponse(body, headers={"Link": link})
+
+        client = GitHubClient(token="", opener=fake_opener)
+        all_items = client.get_paginated("/repos/org/demo/issues", params={"state": "all", "per_page": 2})
+        self.assertEqual([x["number"] for x in all_items], [1, 2, 3, 4, 5])
+        self.assertEqual(len(requested), 3)
+
+        # max_pages safety cap stops early
+        capped = client.get_paginated("/repos/org/demo/issues", params={"state": "all", "per_page": 2}, max_pages=2)
+        self.assertEqual([x["number"] for x in capped], [1, 2, 3, 4])
+
+        # Cyclic Link header stops without infinite loop
+        def cyclic_opener(req, timeout=None):
+            return _FakeHTTPResponse(
+                [{"number": 99}],
+                headers={"Link": f'<{req.full_url}>; rel="next"'},
+            )
+
+        cyclic_client = GitHubClient(token="", opener=cyclic_opener)
+        self.assertEqual(cyclic_client.get_paginated("/repos/org/demo/issues", max_pages=10), [{"number": 99}])
+
+        # 204 No Content (e.g. empty repo contributors) returns empty list cleanly
+        empty_client = GitHubClient(token="", opener=lambda req, timeout=None: _FakeHTTPResponse(None, status=204))
+        self.assertEqual(empty_client.get_paginated("/repos/org/empty/contributors"), [])
+
+    def test_retry_backoff_on_429_503_secondary_403_and_network_errors(self):
+        sleeps: List[float] = []
+        now = 1_700_000_000.0
+        outcomes = [
+            _http_error(
+                "https://api.github.com/repos/org/demo/issues",
+                429,
+                body='{"message":"API rate limit exceeded"}',
+                headers={"Retry-After": "4"},
+            ),
+            _http_error(
+                "https://api.github.com/repos/org/demo/issues",
+                503,
+                body="Service Unavailable",
+            ),
+            urllib.error.URLError("temporary dns glitch"),
+            _FakeHTTPResponse([{"number": 7}]),
+        ]
+        idx = {"i": 0}
+
+        def fake_opener(req, timeout=None):
+            outcome = outcomes[idx["i"]]
+            idx["i"] += 1
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        client = GitHubClient(
+            token="",
+            max_retries=3,
+            backoff_base=1.5,
+            max_backoff=30.0,
+            opener=fake_opener,
+            sleep_fn=sleeps.append,
+            time_fn=lambda: now,
+        )
+        data = client.get("/repos/org/demo/issues")
+        self.assertEqual(data, [{"number": 7}])
+        # Attempt 0: Retry-After=4 -> 4.0s; Attempt 1: 503 -> 1.5*(2^1)=3.0s; Attempt 2: URLError -> 1.5*(2^2)=6.0s
+        self.assertEqual(sleeps, [4.0, 3.0, 6.0])
+
+        # Secondary rate-limit 403 honoring X-RateLimit-Reset
+        rl_sleeps: List[float] = []
+        rl_calls = {"n": 0}
+
+        def rl_opener(req, timeout=None):
+            rl_calls["n"] += 1
+            if rl_calls["n"] == 1:
+                raise _http_error(
+                    req.full_url,
+                    403,
+                    body='{"message":"You have exceeded a secondary rate limit"}',
+                    headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(now + 12))},
+                )
+            return _FakeHTTPResponse({"recovered": True})
+
+        rl_client = GitHubClient(
+            token="",
+            max_retries=2,
+            max_backoff=60.0,
+            opener=rl_opener,
+            sleep_fn=rl_sleeps.append,
+            time_fn=lambda: now,
+        )
+        self.assertEqual(rl_client.get("/repos/org/demo"), {"recovered": True})
+        self.assertEqual(rl_sleeps, [12.0])
+
+        # Non-rate-limit 403 and 404 fail fast with zero retries
+        fail_sleeps: List[float] = []
+        perm_calls = {"n": 0}
+
+        def perm_403_opener(req, timeout=None):
+            perm_calls["n"] += 1
+            raise _http_error(req.full_url, 403, body='{"message":"Resource not accessible by integration"}')
+
+        perm_client = GitHubClient(token="", max_retries=3, opener=perm_403_opener, sleep_fn=fail_sleeps.append)
+        with self.assertRaises(GitHubAPIError) as ctx:
+            perm_client.get("/repos/org/demo/issues")
+        self.assertEqual(ctx.exception.status, 403)
+        self.assertFalse(ctx.exception.is_rate_limit)
+        self.assertEqual(perm_calls["n"], 1)
+        self.assertEqual(fail_sleeps, [])
+
+        # HTTP-date Retry-After and max_backoff clamping
+        delay = compute_retry_delay(
+            0,
+            headers={"retry-after": "Fri, 04 Dec 2026 00:05:00 GMT"},
+            now=1796342400.0,  # 2026-12-04T00:00:00Z -> 300s away
+            max_backoff=45.0,
+            rate_limited=True,
+        )
+        self.assertEqual(delay, 45.0)
+
+    def test_etag_disk_cache_hits_304_preserves_pagination_and_has_no_side_effects_when_disabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp) / "etag-cache"
+
+            # Disabled cache_dir creates nothing
+            no_cache_client = GitHubClient(
+                token="",
+                cache_dir=None,
+                opener=lambda req, timeout=None: _FakeHTTPResponse([{"id": 1}], headers={"ETag": '"v1"'}),
+            )
+            self.assertEqual(no_cache_client.get("/repos/org/demo/issues"), [{"id": 1}])
+            self.assertFalse(cache_dir.exists())
+
+            # Enabled cache_dir: first pass populates ETag + Link, second pass gets 304 Not Modified
+            p1_url = "https://api.github.com/repos/org/demo/issues?state=all&per_page=2"
+            p2_url = "https://api.github.com/repos/org/demo/issues?state=all&per_page=2&page=2"
+            seen_if_none_match: List[Optional[str]] = []
+
+            def caching_opener(req, timeout=None):
+                inm = req.get_header("If-none-match")
+                seen_if_none_match.append(inm)
+                if req.full_url == p1_url:
+                    if inm == 'W/"etag-p1"':
+                        # 304 intentionally omits Link header; client must reuse cached Link
+                        raise _http_error(p1_url, 304)
+                    return _FakeHTTPResponse(
+                        [{"number": 1}, {"number": 2}],
+                        headers={"ETag": 'W/"etag-p1"', "Link": f'<{p2_url}>; rel="next"'},
+                    )
+                if req.full_url == p2_url:
+                    if inm == 'W/"etag-p2"':
+                        raise _http_error(p2_url, 304)
+                    return _FakeHTTPResponse(
+                        [{"number": 3}],
+                        headers={"ETag": 'W/"etag-p2"'},
+                    )
+                raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+            client = GitHubClient(token="", cache_dir=cache_dir, opener=caching_opener)
+            first_pass = client.get_paginated("/repos/org/demo/issues", params={"state": "all", "per_page": 2})
+            self.assertEqual([x["number"] for x in first_pass], [1, 2, 3])
+            self.assertEqual(seen_if_none_match, [None, None])
+            # Atomic writes leave no stray .tmp files
+            cache_files = list(cache_dir.iterdir())
+            self.assertEqual(len(cache_files), 2)
+            self.assertTrue(all(f.suffix == ".json" for f in cache_files))
+
+            # Second pass hits 304 on both pages and still traverses page 2!
+            second_pass = client.get_paginated("/repos/org/demo/issues", params={"state": "all", "per_page": 2})
+            self.assertEqual([x["number"] for x in second_pass], [1, 2, 3])
+            self.assertEqual(seen_if_none_match, [None, None, 'W/"etag-p1"', 'W/"etag-p2"'])
+
+            # Corrupt cache file degrades gracefully without crashing
+            for cf in cache_files:
+                cf.write_text("{corrupt json", encoding="utf-8")
+            third_pass = client.get_paginated("/repos/org/demo/issues", params={"state": "all", "per_page": 2})
+            self.assertEqual([x["number"] for x in third_pass], [1, 2, 3])
+
+    def test_generator_paginates_issues_prs_and_contributors_and_supports_cache_dir_cli(self):
+        repo = "kajimi16/taskdock"
+        routes = {
+            f"https://api.github.com/repos/{repo}/issues?state=all&per_page=100": (
+                [
+                    {
+                        "number": 1,
+                        "title": "[Task] Engine pagination",
+                        "state": "closed",
+                        "labels": [{"name": "track: engine"}],
+                        "assignees": [],
+                        "body": "### Goal\nPaginate everything.",
+                    }
+                ],
+                f'<https://api.github.com/repos/{repo}/issues?state=all&per_page=100&page=2>; rel="next"',
+                '"iss-1"',
+            ),
+            f"https://api.github.com/repos/{repo}/issues?state=all&per_page=100&page=2": (
+                [
+                    {
+                        "number": 2,
+                        "title": "[Task] Portal polish",
+                        "state": "closed",
+                        "labels": [{"name": "track: portal"}],
+                        "assignees": [],
+                        "body": "### Goal\nPolish UI.",
+                    }
+                ],
+                "",
+                '"iss-2"',
+            ),
+            f"https://api.github.com/repos/{repo}/pulls?state=closed&per_page=100": (
+                [
+                    {"user": {"login": "alice", "type": "User"}, "merged_at": "2026-12-01T00:00:00Z", "body": "Closes #1"},
+                    {"user": {"login": "alice", "type": "User"}, "merged_at": "2026-12-01T01:00:00Z", "body": "Closes #1"},
+                    {"user": {"login": "alice", "type": "User"}, "merged_at": "2026-12-01T02:00:00Z", "body": "Closes #1"},
+                ],
+                f'<https://api.github.com/repos/{repo}/pulls?state=closed&per_page=100&page=2>; rel="next"',
+                '"pr-1"',
+            ),
+            f"https://api.github.com/repos/{repo}/pulls?state=closed&per_page=100&page=2": (
+                [
+                    {"user": {"login": "alice", "type": "User"}, "merged_at": "2026-12-02T00:00:00Z", "body": "Fixes #2"},
+                    {"user": {"login": "alice", "type": "User"}, "merged_at": "2026-12-02T01:00:00Z", "body": "Resolves #2"},
+                ],
+                "",
+                '"pr-2"',
+            ),
+            f"https://api.github.com/repos/{repo}/contributors?per_page=100": (
+                [{"login": "alice", "type": "User", "contributions": 10}],
+                f'<https://api.github.com/repos/{repo}/contributors?per_page=100&page=2>; rel="next"',
+                '"con-1"',
+            ),
+            f"https://api.github.com/repos/{repo}/contributors?per_page=100&page=2": (
+                [{"login": "carol", "type": "User", "contributions": 4}],
+                "",
+                '"con-2"',
+            ),
+        }
+
+        def fake_urlopen(req, timeout=None):
+            body, link, etag = routes[req.full_url]
+            if req.get_header("If-none-match") == etag:
+                raise _http_error(req.full_url, 304)
+            hdrs = {"ETag": etag}
+            if link:
+                hdrs["Link"] = link
+            return _FakeHTTPResponse(body, headers=hdrs)
+
+        client = GitHubClient(token="", opener=fake_urlopen)
+        snap = fetch_from_github(self.cfg, None, client=client)
+        self.assertEqual(snap["metrics"]["totalTasks"], 2)
+        self.assertEqual(snap["metrics"]["done"], 2)
+        self.assertEqual(snap["metrics"]["contributors"], 2)
+        alice = next(c for c in snap["contributors"] if c["login"] == "alice")
+        self.assertEqual(alice["mergedPrs"], 5)
+        self.assertEqual(alice["tracks"], ["engine", "portal"])
+        self.assertEqual(alice["badges"], ["first-merge", "multi-track", "core-builder"])
+        self.assertTrue(any(c["login"] == "carol" and c["commits"] == 4 for c in snap["contributors"]))
+
+        # Verify CLI --cache-dir flag works end-to-end with mocked urlopen
+        with tempfile.TemporaryDirectory() as tmp:
+            out_json = Path(tmp) / "community-data.json"
+            cache_dir = Path(tmp) / "cache"
+            cfg_path = str(Path(__file__).resolve().parents[2] / "taskdock.yml")
+            buf = io.StringIO()
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), contextlib.redirect_stdout(buf):
+                rc1 = generate_main(["--config", cfg_path, "--output", str(out_json), "--cache-dir", str(cache_dir)])
+                rc2 = generate_main(["--config", cfg_path, "--output", str(out_json), "--cache-dir", str(cache_dir)])
+            self.assertEqual(rc1, 0)
+            self.assertEqual(rc2, 0)
+            self.assertIn("contributors=2", buf.getvalue())
+            self.assertEqual(len(list(cache_dir.glob("*.json"))), 6)
+            written = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertEqual(written["metrics"]["contributors"], 2)
+
+        # Retry exhaustion raises GitHubAPIError
+        exhausted_sleeps: List[float] = []
+        exhausted_client = GitHubClient(
+            token="",
+            max_retries=2,
+            backoff_base=0.5,
+            opener=lambda req, timeout=None: (_ for _ in ()).throw(_http_error(req.full_url, 502, "Bad Gateway")),
+            sleep_fn=exhausted_sleeps.append,
+        )
+        with self.assertRaises(GitHubAPIError) as err_ctx:
+            exhausted_client.get("/repos/org/demo/issues")
+        self.assertEqual(err_ctx.exception.status, 502)
+        self.assertEqual(exhausted_sleeps, [0.5, 1.0])
+
+    def test_reconciler_paginates_via_link_and_handles_apply_with_idempotent_404_delete(self):
+        repo = "kajimi16/taskdock"
+        calls: List[tuple[str, str, Any]] = []
+
+        def fake_opener(req, timeout=None):
+            method = req.get_method()
+            payload = json.loads(req.data.decode("utf-8")) if req.data else None
+            calls.append((method, req.full_url, payload))
+            if method == "GET" and req.full_url.endswith("/issues?state=all&per_page=100"):
+                return _FakeHTTPResponse(
+                    [{"number": 10, "state": "open", "labels": [{"name": "status: claimed"}], "assignees": []}],
+                    headers={"Link": f'<https://api.github.com/repos/{repo}/issues?state=all&per_page=100&page=2>; rel="next"'},
+                )
+            if method == "GET" and req.full_url.endswith("page=2"):
+                return _FakeHTTPResponse(
+                    [{"number": 11, "state": "closed", "labels": [{"name": "status: available"}], "assignees": []}]
+                )
+            if method == "DELETE" and "/issues/10/labels/" in req.full_url:
+                raise _http_error(req.full_url, 404, body='{"message":"Label does not exist"}')
+            if method == "DELETE":
+                return _FakeHTTPResponse(None, status=204)
+            if method == "POST":
+                return _FakeHTTPResponse([{"name": "status: available"}], status=200)
+            raise AssertionError(f"Unexpected request: {method} {req.full_url}")
+
+        client = GitHubClient(token="test-token", opener=fake_opener)
+        plans = reconcile_repo(repo, self.cfg, "test-token", apply=True, client=client)
+        self.assertEqual([p["number"] for p in plans], [10, 11])
+        self.assertEqual(plans[0]["removeLabels"], ["status: claimed"])
+        self.assertEqual(plans[0]["addLabels"], ["status: available"])
+        self.assertEqual(plans[1]["removeLabels"], ["status: available"])
+        self.assertEqual(plans[1]["addLabels"], [])
+        self.assertEqual([c[0] for c in calls], ["GET", "GET", "DELETE", "POST", "DELETE"])
+        self.assertEqual(calls[3][2], {"labels": ["status: available"]})
 
 
 if __name__ == "__main__":
