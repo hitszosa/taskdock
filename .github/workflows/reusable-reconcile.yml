@@ -12,11 +12,12 @@ on:
         description: TaskDock release tag or branch to execute
         required: false
         type: string
-        default: v0.1
+        default: v0.2
 
 permissions:
   contents: read
   issues: write
+  pull-requests: read
 
 jobs:
   reconcile:

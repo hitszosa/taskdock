@@ -7,6 +7,7 @@ import {
   Clock,
   ExternalLink,
   FileCode2,
+  Flag,
   Link2,
   MessageCircle,
   Sparkles,
@@ -145,6 +146,9 @@ export function TaskDrawer({
   const updatedRelative = formatRelativeTime(task.updatedAt, locale)
   const sc = statusMeta(task.status)
   const dc = difficultyMeta(task.difficulty)
+  const isAgentReady = Boolean(
+    task.entries.length > 0 && task.checklist.length > 0 && task.verifyCmd,
+  )
 
   const copyText = async (targetId: string, text: string, message: string) => {
     try {
@@ -229,6 +233,35 @@ export function TaskDrawer({
                     }}
                   >
                     {trackLabelMap.get(task.track) || task.track}
+                  </span>
+                )}
+
+                {task.milestone && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium"
+                    style={{
+                      backgroundColor: 'var(--bg)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--fg-muted)',
+                    }}
+                  >
+                    <Flag className="h-3 w-3" />
+                    <span>{task.milestone}</span>
+                  </span>
+                )}
+
+                {isAgentReady && (
+                  <span
+                    title={t.agentReadyTip}
+                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent-border)',
+                      color: 'var(--accent-text)',
+                    }}
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>{t.agentReadyTag}</span>
                   </span>
                 )}
 

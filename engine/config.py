@@ -426,7 +426,12 @@ def load_config_text(text: str, source: str = "<memory>") -> Dict[str, Any]:
     agent_raw = raw.get("agent") if isinstance(raw.get("agent"), dict) else {}
     agent = {
         "guideFiles": _as_str_list(agent_raw.get("guideFiles"), ["AGENTS.md", "CONTRIBUTING.md"]),
-        "prTemplate": str(agent_raw.get("prTemplate") or ".github/pull_request_template.md"),
+        "issueTemplate": str(
+            agent_raw.get("issueTemplate") or ".github/ISSUE_TEMPLATE/taskdock-task.yml"
+        ).strip(),
+        "prTemplate": str(
+            agent_raw.get("prTemplate") or ".github/pull_request_template.md"
+        ).strip(),
         "defaultVerifyCmd": str(agent_raw.get("defaultVerifyCmd") or ""),
     }
 

@@ -9,6 +9,7 @@ import {
   Clock,
   ExternalLink,
   FileCode2,
+  Flag,
   Inbox,
   LayoutGrid,
   List,
@@ -184,6 +185,7 @@ export function TaskBoard({
         task.summary,
         task.goal,
         task.repo,
+        task.milestone || '',
         `#${task.number}`,
         ...task.labels,
         ...task.entries,
@@ -641,6 +643,20 @@ export function TaskBoard({
                         </span>
                       )}
 
+                      {task.milestone && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-medium"
+                          style={{
+                            backgroundColor: 'var(--bg)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--fg-muted)',
+                          }}
+                        >
+                          <Flag className="h-2.5 w-2.5" />
+                          <span>{task.milestone}</span>
+                        </span>
+                      )}
+
                       <span
                         className="rounded-full border px-2 py-0.5 text-[11px] font-semibold"
                         style={{ backgroundColor: dc.bg, color: dc.fg, borderColor: dc.border }}
@@ -728,6 +744,9 @@ export function TaskBoard({
             const isCopied = copiedId === cardId
             const extraEntries = task.entries.length > 3 ? task.entries.length - 3 : 0
             const updatedRelative = formatRelativeTime(task.updatedAt, locale)
+            const isAgentReady = Boolean(
+              task.entries.length > 0 && task.checklist.length > 0 && task.verifyCmd,
+            )
 
             return (
               <article
@@ -770,6 +789,33 @@ export function TaskBoard({
                           }}
                         >
                           {trackLabelMap.get(task.track) || task.track}
+                        </span>
+                      )}
+                      {task.milestone && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium"
+                          style={{
+                            backgroundColor: 'var(--bg)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--fg-muted)',
+                          }}
+                        >
+                          <Flag className="h-3 w-3" />
+                          <span>{task.milestone}</span>
+                        </span>
+                      )}
+                      {isAgentReady && (
+                        <span
+                          title={t.agentReadyTip}
+                          className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-semibold"
+                          style={{
+                            backgroundColor: 'var(--accent-soft)',
+                            borderColor: 'var(--accent-border)',
+                            color: 'var(--accent-text)',
+                          }}
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          <span>{t.agentReadyTag}</span>
                         </span>
                       )}
                     </div>

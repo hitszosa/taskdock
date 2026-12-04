@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import urllib.parse
 from pathlib import Path
@@ -13,6 +14,13 @@ if __package__ in (None, ""):
 
 from engine.config import load_config
 from engine.github_client import DEFAULT_MAX_PAGES, GitHubAPIError, GitHubClient, resolve_token
+
+_CLOSING_REF_RE = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+"
+    r"(?:(?:https://github\.com/(?P<url_repo>[\w.-]+/[\w.-]+)/issues/)"
+    r"|(?:(?P<short_repo>[\w.-]+/[\w.-]+)?#))(?P<number>\d+)\b",
+    re.IGNORECASE,
+)
 
 
 def api_request(
@@ -26,7 +34,7 @@ def api_request(
 ) -> Any:
     gh = client or GitHubClient(
         token="" if token is None else token,
-        user_agent="taskdock-reconciler/0.1",
+        user_agent="taskdock-reconciler/0.2",
     )
     try:
         return gh.request(method, gh.repo_path(repo, path), payload=payload)
@@ -36,7 +44,32 @@ def api_request(
         raise
 
 
-def plan_reconciliation(issue: Dict[str, Any], cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def extract_merged_pr_closures(prs: List[Dict[str, Any]], repo: str) -> Dict[int, List[int]]:
+    """Map issue number -> sorted merged PR numbers referencing it with a closing keyword."""
+    closures: Dict[int, set[int]] = {}
+    repo_low = repo.lower()
+    for pr in prs or []:
+        if not pr.get("merged_at"):
+            continue
+        pr_num = pr.get("number")
+        if not isinstance(pr_num, int):
+            continue
+        haystack = f"{pr.get('title') or ''}\n{pr.get('body') or ''}"
+        for match in _CLOSING_REF_RE.finditer(haystack):
+            ref_repo = (match.group("url_repo") or match.group("short_repo") or repo).lower()
+            if ref_repo != repo_low:
+                continue
+            issue_num = int(match.group("number"))
+            closures.setdefault(issue_num, set()).add(pr_num)
+    return {num: sorted(pr_nums) for num, pr_nums in closures.items()}
+
+
+def plan_reconciliation(
+    issue: Dict[str, Any],
+    cfg: Dict[str, Any],
+    *,
+    merged_pr_numbers: Optional[List[int]] = None,
+) -> Optional[Dict[str, Any]]:
     """Compute state repair actions for a single issue without mutating GitHub."""
     if "pull_request" in issue:
         return None
@@ -54,11 +87,17 @@ def plan_reconciliation(issue: Dict[str, Any], cfg: Dict[str, Any]) -> Optional[
     avail_set = {x.lower() for x in avail_names}
     claimed_set = {x.lower() for x in claimed_names}
 
-    has_avail = [lb for lb in labels if lb.lower() in avail_set and lb.lower() not in {"good first issue", "help wanted"}]
+    has_avail = [
+        lb
+        for lb in labels
+        if lb.lower() in avail_set and lb.lower() not in {"good first issue", "help wanted"}
+    ]
     has_claimed = [lb for lb in labels if lb.lower() in claimed_set]
 
     add_labels: List[str] = []
     remove_labels: List[str] = []
+    close_issue = False
+    merged_prs = sorted(set(merged_pr_numbers or []))
     reason = ""
 
     if state == "closed":
@@ -66,6 +105,12 @@ def plan_reconciliation(issue: Dict[str, Any], cfg: Dict[str, Any]) -> Optional[
         remove_labels.extend(has_claimed)
         if remove_labels:
             reason = "closed issue retained open workflow label(s)"
+    elif merged_prs:
+        close_issue = True
+        remove_labels.extend(has_avail)
+        remove_labels.extend(has_claimed)
+        refs = ", ".join(f"#{n}" for n in merged_prs)
+        reason = f"open issue referenced by merged PR(s) {refs}"
     else:
         if has_claimed and not assignees:
             remove_labels.extend(has_claimed)
@@ -80,14 +125,18 @@ def plan_reconciliation(issue: Dict[str, Any], cfg: Dict[str, Any]) -> Optional[
             remove_labels.extend(has_avail)
             reason = "both available and claimed labels present on assigned issue"
 
-    if not add_labels and not remove_labels:
+    if not add_labels and not remove_labels and not close_issue:
         return None
-    return {
+    plan: Dict[str, Any] = {
         "number": issue["number"],
         "reason": reason,
         "addLabels": add_labels,
         "removeLabels": remove_labels,
     }
+    if close_issue:
+        plan["closeIssue"] = True
+        plan["mergedPrs"] = merged_prs
+    return plan
 
 
 def apply_plan(
@@ -96,6 +145,7 @@ def apply_plan(
     token: str,
     *,
     client: Optional[GitHubClient] = None,
+    locale: str = "en",
 ) -> None:
     num = plan["number"]
     for label in plan["removeLabels"]:
@@ -108,6 +158,29 @@ def apply_plan(
             token,
             method="POST",
             payload={"labels": plan["addLabels"]},
+            client=client,
+        )
+    if plan.get("closeIssue"):
+        api_request(
+            repo,
+            f"/issues/{num}",
+            token,
+            method="PATCH",
+            payload={"state": "closed", "state_reason": "completed"},
+            client=client,
+        )
+        refs = ", ".join(f"#{n}" for n in (plan.get("mergedPrs") or []))
+        body = (
+            f"🤖 检测到关联 PR（{refs}）已合入，TaskDock 状态自愈器已自动关闭此任务并清理进行中标签。"
+            if locale == "zh-CN"
+            else f"🤖 Detected merged PR(s) ({refs}) referencing this issue; TaskDock reconciler auto-closed it and cleared active status labels."
+        )
+        api_request(
+            repo,
+            f"/issues/{num}/comments",
+            token,
+            method="POST",
+            payload={"body": body},
             client=client,
         )
 
@@ -123,24 +196,33 @@ def reconcile_repo(
 ) -> List[Dict[str, Any]]:
     gh = client or GitHubClient(
         token="" if token is None else token,
-        user_agent="taskdock-reconciler/0.1",
+        user_agent="taskdock-reconciler/0.2",
     )
     issues = gh.get_paginated(
         gh.repo_path(repo, "/issues"),
         params={"state": "all", "per_page": 100},
         max_pages=max_pages,
     )
+    closed_prs = gh.get_paginated(
+        gh.repo_path(repo, "/pulls"),
+        params={"state": "closed", "sort": "updated", "direction": "desc", "per_page": 100},
+        max_pages=min(max_pages, 3),
+    )
+    merged_closures = extract_merged_pr_closures(closed_prs, repo)
 
     plans: List[Dict[str, Any]] = []
     effective_token = token or gh.token
+    locale = cfg.get("project", {}).get("locale", "en")
     for issue in issues:
-        plan = plan_reconciliation(issue, cfg)
+        issue_num = issue.get("number")
+        merged_prs = merged_closures.get(issue_num) if isinstance(issue_num, int) else None
+        plan = plan_reconciliation(issue, cfg, merged_pr_numbers=merged_prs)
         if plan:
             plans.append(plan)
             if apply:
                 if not effective_token:
                     raise RuntimeError("GITHUB_TOKEN is required when running --apply")
-                apply_plan(repo, plan, effective_token, client=gh)
+                apply_plan(repo, plan, effective_token, client=gh, locale=locale)
     return plans
 
 
@@ -159,7 +241,8 @@ def main(argv: List[str] | None = None) -> int:
     mode = "APPLIED" if args.apply else "DRY-RUN"
     print(f"taskdock reconcile ({mode}) on {repo}: {len(plans)} issue(s) adjusted")
     for p in plans:
-        print(f"  #{p['number']}: +{p['addLabels']} -{p['removeLabels']} ({p['reason']})")
+        close_note = " [close]" if p.get("closeIssue") else ""
+        print(f"  #{p['number']}:{close_note} +{p['addLabels']} -{p['removeLabels']} ({p['reason']})")
     return 0
 
 

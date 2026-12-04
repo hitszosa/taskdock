@@ -811,6 +811,8 @@ class GitHubClientTest(unittest.TestCase):
                 return _FakeHTTPResponse(
                     [{"number": 11, "state": "closed", "labels": [{"name": "status: available"}], "assignees": []}]
                 )
+            if method == "GET" and "/pulls?" in req.full_url:
+                return _FakeHTTPResponse([])
             if method == "DELETE" and "/issues/10/labels/" in req.full_url:
                 raise _http_error(req.full_url, 404, body='{"message":"Label does not exist"}')
             if method == "DELETE":
@@ -826,8 +828,63 @@ class GitHubClientTest(unittest.TestCase):
         self.assertEqual(plans[0]["addLabels"], ["status: available"])
         self.assertEqual(plans[1]["removeLabels"], ["status: available"])
         self.assertEqual(plans[1]["addLabels"], [])
-        self.assertEqual([c[0] for c in calls], ["GET", "GET", "DELETE", "POST", "DELETE"])
-        self.assertEqual(calls[3][2], {"labels": ["status: available"]})
+        self.assertEqual([c[0] for c in calls], ["GET", "GET", "GET", "DELETE", "POST", "DELETE"])
+        self.assertEqual(calls[4][2], {"labels": ["status: available"]})
+
+    def test_reconciler_auto_closes_open_issue_referenced_by_merged_pr(self):
+        from engine.reconcile import extract_merged_pr_closures
+
+        repo = "kajimi16/taskdock"
+        prs = [
+            {"number": 42, "merged_at": "2026-12-03T10:00:00Z", "title": "fix", "body": "Closes #15\nFixes other/repo#16"},
+            {"number": 43, "merged_at": None, "title": "abandoned", "body": "Closes #17"},
+            {"number": 44, "merged_at": "2026-12-03T11:00:00Z", "title": "Resolves #15", "body": "Also fixes https://github.com/kajimi16/taskdock/issues/18"},
+        ]
+        closures = extract_merged_pr_closures(prs, repo)
+        self.assertEqual(closures, {15: [42, 44], 18: [44]})
+
+        calls: List[tuple[str, str, Any]] = []
+
+        def fake_opener(req, timeout=None):
+            method = req.get_method()
+            payload = json.loads(req.data.decode("utf-8")) if req.data else None
+            calls.append((method, req.full_url, payload))
+            if method == "GET" and "/issues?" in req.full_url:
+                return _FakeHTTPResponse(
+                    [
+                        {
+                            "number": 15,
+                            "state": "open",
+                            "labels": [{"name": "status: claimed"}],
+                            "assignees": [{"login": "alice"}],
+                        },
+                        {
+                            "number": 17,
+                            "state": "open",
+                            "labels": [{"name": "status: available"}],
+                            "assignees": [],
+                        },
+                    ]
+                )
+            if method == "GET" and "/pulls?" in req.full_url:
+                return _FakeHTTPResponse(prs)
+            if method in ("DELETE", "PATCH", "POST"):
+                return _FakeHTTPResponse({"ok": True}, status=200)
+            raise AssertionError(f"Unexpected request: {method} {req.full_url}")
+
+        client = GitHubClient(token="test-token", opener=fake_opener)
+        plans = reconcile_repo(repo, self.cfg, "test-token", apply=True, client=client)
+        self.assertEqual(len(plans), 1)
+        self.assertEqual(plans[0]["number"], 15)
+        self.assertTrue(plans[0]["closeIssue"])
+        self.assertEqual(plans[0]["mergedPrs"], [42, 44])
+        self.assertEqual(plans[0]["removeLabels"], ["status: claimed"])
+        patch_calls = [c for c in calls if c[0] == "PATCH"]
+        self.assertEqual(len(patch_calls), 1)
+        self.assertEqual(patch_calls[0][2], {"state": "closed", "state_reason": "completed"})
+        comment_calls = [c for c in calls if c[0] == "POST" and "/comments" in c[1]]
+        self.assertEqual(len(comment_calls), 1)
+        self.assertIn("#42", comment_calls[0][2]["body"])
 
 
 class HeadlessAndSchemaV1Test(unittest.TestCase):
@@ -853,6 +910,8 @@ privacy:
   skipPrefixes:
     - docs/evidence/
   inlineIgnoreMarker: pii-ok
+agent:
+  issueTemplate: .github/ISSUE_TEMPLATE/task.yml
 """
         )
         self.assertEqual(cfg["mode"], "headless")
@@ -860,6 +919,7 @@ privacy:
         self.assertEqual(cfg["snapshot"]["publicUrl"], "https://example.org/data/community-data.json")
         self.assertTrue(cfg["roadmap"][0]["excludeBugs"])
         self.assertEqual(cfg["privacy"]["skipPrefixes"], ["docs/evidence/"])
+        self.assertEqual(cfg["agent"]["issueTemplate"], ".github/ISSUE_TEMPLATE/task.yml")
 
         with self.assertRaises(ConfigError):
             load_config_text("schema: 1\nmode: invalid\nproject:\n  repos: [org/a]\n")

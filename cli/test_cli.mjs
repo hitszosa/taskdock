@@ -329,10 +329,10 @@ async function runTests() {
       '',
       '执行规范：',
       '1. 先阅读仓库根目录规范文档（AGENTS.md, CONTRIBUTING.md），遵守架构边界与隐私脱敏红线。',
-      '2. 推荐入口文件：\n   - cli/bin/taskdock.mjs\n   - cli/test_cli.mjs',
+      '2. 推荐入口文件（请严格围绕以下范围修改，避免顺手改动无关文件、CI 工作流或 lockfile）：\n   - cli/bin/taskdock.mjs\n   - cli/test_cli.mjs',
       '3. 验收标准：\n   - [ ] Implement list command\n   - [ ] Implement prompt and claim commands',
-      '4. 本地验证命令：\n   node cli/test_cli.mjs',
-      '5. 完成后按 .github/pull_request_template.md 填写中文说明，并在 PR 正文写上 Closes #2。',
+      '4. 本地验证命令（修改完成后必须真实运行）：\n   node cli/test_cli.mjs',
+      '5. 完成后按 .github/pull_request_template.md 填写中文说明，在 PR 正文写上 Closes #2，并粘贴上述本地验证命令的真实输出（勿留占位符）。',
     ].join('\n')
     assert.equal(promptZhPure, expectedZhPure)
 
@@ -353,10 +353,10 @@ async function runTests() {
       '',
       'Instructions:',
       '1. Read repository guidelines (AGENTS.md, CONTRIBUTING.md) first and respect module boundaries & privacy rules.',
-      '2. Recommended entry files:\n   - cli/bin/taskdock.mjs\n   - cli/test_cli.mjs',
+      '2. Recommended entry files (keep edits strictly scoped here; avoid touching unrelated files, CI workflows, or lockfiles):\n   - cli/bin/taskdock.mjs\n   - cli/test_cli.mjs',
       '3. Acceptance checklist:\n   - [ ] Implement list command\n   - [ ] Implement prompt and claim commands',
-      '4. Local verification command:\n   node cli/test_cli.mjs',
-      '5. Fill in .github/pull_request_template.md and include "Closes #2" in your PR description.',
+      '4. Local verification command (run after your final edit):\n   node cli/test_cli.mjs',
+      '5. Fill in .github/pull_request_template.md, include "Closes #2", and paste real local verification output (no placeholders) in your PR description.',
     ].join('\n')
     assert.equal(promptEnPure, expectedEnPure)
 
@@ -371,10 +371,10 @@ async function runTests() {
       'Instructions:',
       '0. Claim the issue first: gh issue comment 5 --repo kajimi16/taskdock --body "/claim"',
       '1. Read repository guidelines (AGENTS.md, CONTRIBUTING.md) first and respect module boundaries & privacy rules.',
-      '2. Recommended entry files:\n   - Search the relevant module directory first',
+      '2. Recommended entry files (keep edits strictly scoped here; avoid touching unrelated files, CI workflows, or lockfiles):\n   - Search the relevant module directory first',
       '3. Acceptance checklist:\n   - [ ] Implement the goal and add matching unit tests',
-      '4. Local verification command:\n   python3 -B -m unittest discover -s engine/tests -v',
-      '5. Fill in .github/pull_request_template.md and include "Closes #5" in your PR description.',
+      '4. Local verification command (run after your final edit):\n   python3 -B -m unittest discover -s engine/tests -v',
+      '5. Fill in .github/pull_request_template.md, include "Closes #5", and paste real local verification output (no placeholders) in your PR description.',
     ].join('\n')
     assert.equal(promptEnBugCli, expectedEnBugCli)
 
@@ -791,8 +791,74 @@ async function runTests() {
     assert.equal(hlDocPy.checks.find((c) => c.id === 'workflows.prGuard')?.status, 'PASS')
     assert.equal(hlDocPy.checks.find((c) => c.id === 'workflows.taskLint')?.status, 'PASS')
 
+    // 13. Existing-repo headless doctor parity (renamed reusable callers, custom workflows WARN, agent.issueTemplate)
+    const legacyDir = path.join(tmpBase, 'legacy-headless')
+    fs.mkdirSync(path.join(legacyDir, '.github', 'workflows'), { recursive: true })
+    fs.mkdirSync(path.join(legacyDir, '.github', 'ISSUE_TEMPLATE'), { recursive: true })
+    fs.mkdirSync(path.join(legacyDir, 'portal', 'public', 'data'), { recursive: true })
+    fs.writeFileSync(
+      path.join(legacyDir, 'taskdock.yml'),
+      [
+        'schema: 1',
+        'mode: headless',
+        'snapshot:',
+        '  outputPath: portal/public/data/community-data.json',
+        '  customWorkflow: .github/workflows/portal-deploy.yml',
+        'project:',
+        '  name: LegacySite',
+        '  locale: zh-CN',
+        '  repos:',
+        '    - acme/legacy-site',
+        'agent:',
+        '  guideFiles:',
+        '    - AGENTS.md',
+        '  issueTemplate: .github/ISSUE_TEMPLATE/task.yml',
+        '  prTemplate: .github/pull_request_template.md',
+      ].join('\n') + '\n',
+      'utf8',
+    )
+    fs.writeFileSync(path.join(legacyDir, 'AGENTS.md'), '# Agents\n', 'utf8')
+    fs.writeFileSync(path.join(legacyDir, '.github', 'ISSUE_TEMPLATE', 'task.yml'), 'name: Task\n', 'utf8')
+    fs.writeFileSync(path.join(legacyDir, '.github', 'pull_request_template.md'), 'Closes #\n', 'utf8')
+    fs.writeFileSync(
+      path.join(legacyDir, '.github', 'workflows', 'issue-claim.yml'),
+      'jobs:\n  claim:\n    uses: kajimi16/taskdock/.github/workflows/reusable-claim.yml@v0.2\n',
+      'utf8',
+    )
+    fs.writeFileSync(
+      path.join(legacyDir, '.github', 'workflows', 'issue-claim-stale.yml'),
+      'jobs:\n  stale:\n    uses: kajimi16/taskdock/.github/workflows/reusable-stale-claims.yml@v0.2\n',
+      'utf8',
+    )
+    fs.writeFileSync(path.join(legacyDir, '.github', 'workflows', 'task-reconciler.yml'), 'name: Custom Reconcile\n', 'utf8')
+    fs.writeFileSync(path.join(legacyDir, '.github', 'workflows', 'pr-hygiene.yml'), 'name: Custom PR Hygiene\n', 'utf8')
+    fs.writeFileSync(path.join(legacyDir, '.github', 'workflows', 'portal-deploy.yml'), 'name: Custom Portal\n', 'utf8')
+    fs.writeFileSync(
+      path.join(legacyDir, 'portal', 'public', 'data', 'community-data.json'),
+      JSON.stringify({ generatedAt: '2026-12-01T00:00:00Z', tasks: [] }),
+      'utf8',
+    )
+
+    const legacyNodeDoc = JSON.parse(runCli(['doctor', '--dir', legacyDir, '--skip-remote', '--json']))
+    assert.equal(legacyNodeDoc.ok, true)
+    assert.equal(legacyNodeDoc.summary.fail, 0)
+    assert.equal(legacyNodeDoc.checks.find((c) => c.id === 'workflows.required')?.status, 'WARN')
+    assert.equal(legacyNodeDoc.checks.find((c) => c.id === 'templates.issue')?.status, 'PASS')
+    assert.equal(legacyNodeDoc.checks.find((c) => c.id === 'snapshot.local')?.status, 'WARN')
+
+    const legacyPyDoc = JSON.parse(
+      execFileSync(pythonExe, ['-B', pyInit, 'doctor', '--dir', legacyDir, '--skip-remote', '--json'], {
+        encoding: 'utf8',
+      }),
+    )
+    assert.equal(legacyPyDoc.ok, true)
+    assert.equal(legacyPyDoc.summary.fail, 0)
+    assert.equal(legacyPyDoc.checks.find((c) => c.id === 'workflows.required')?.status, 'WARN')
+    assert.equal(legacyPyDoc.checks.find((c) => c.id === 'templates.issue')?.status, 'PASS')
+    assert.equal(legacyPyDoc.checks.find((c) => c.id === 'snapshot.local')?.status, 'WARN')
+
     console.log(
-      'cli_test: OK (init[full/headless/bug-triage/pr-guard/task-lint/github/seed] + doctor + python fallback + list + prompt + claim)',
+      'cli_test: OK (init[full/headless/bug-triage/pr-guard/task-lint/github/seed] + doctor[legacy] + python fallback + list + prompt + claim)',
     )
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true })

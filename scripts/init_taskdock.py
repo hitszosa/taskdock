@@ -13,25 +13,113 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-DEFAULT_REF = "v0.1"
+DEFAULT_REF = "v0.2"
 VALID_LOCALES = {"zh-CN", "en"}
 VALID_MODES = {"full", "headless"}
 VALID_SNAPSHOT_OUTPUTS = {"artifact", "branch", "both"}
-BASE_WORKFLOWS = [
-    ".github/workflows/taskdock-claim.yml",
-    ".github/workflows/taskdock-stale.yml",
-    ".github/workflows/taskdock-reconcile.yml",
-    ".github/workflows/taskdock-pr-hygiene.yml",
+BASE_WORKFLOW_SLOTS: list[dict[str, Any]] = [
+    {
+        "key": "claim",
+        "canonical": ".github/workflows/taskdock-claim.yml",
+        "reusable": "reusable-claim.yml",
+        "custom_hint_re": None,
+    },
+    {
+        "key": "stale",
+        "canonical": ".github/workflows/taskdock-stale.yml",
+        "reusable": "reusable-stale-claims.yml",
+        "custom_hint_re": None,
+    },
+    {
+        "key": "reconcile",
+        "canonical": ".github/workflows/taskdock-reconcile.yml",
+        "reusable": "reusable-reconcile.yml",
+        "custom_hint_re": re.compile(r"reconcil", re.IGNORECASE),
+    },
+    {
+        "key": "prHygiene",
+        "canonical": ".github/workflows/taskdock-pr-hygiene.yml",
+        "reusable": "reusable-pr-hygiene.yml",
+        "custom_hint_re": re.compile(r"pr[-_]?hygiene|pii", re.IGNORECASE),
+    },
 ]
 
 
-def get_required_workflows(cfg: dict[str, Any] | None) -> list[str]:
+def get_required_workflow_slots(cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
     if cfg and cfg.get("mode") == "headless":
         custom_wf = (cfg.get("snapshot") or {}).get("customWorkflow") or ""
         if custom_wf:
-            return [*BASE_WORKFLOWS, custom_wf]
-        return [*BASE_WORKFLOWS, ".github/workflows/taskdock-snapshot.yml"]
-    return [*BASE_WORKFLOWS, ".github/workflows/taskdock-portal.yml"]
+            return [
+                *BASE_WORKFLOW_SLOTS,
+                {
+                    "key": "snapshot",
+                    "canonical": custom_wf,
+                    "reusable": "",
+                    "custom_hint_re": None,
+                },
+            ]
+        return [
+            *BASE_WORKFLOW_SLOTS,
+            {
+                "key": "snapshot",
+                "canonical": ".github/workflows/taskdock-snapshot.yml",
+                "reusable": "reusable-snapshot.yml",
+                "custom_hint_re": None,
+            },
+        ]
+    return [
+        *BASE_WORKFLOW_SLOTS,
+        {
+            "key": "portal",
+            "canonical": ".github/workflows/taskdock-portal.yml",
+            "reusable": "reusable-portal-publish.yml",
+            "custom_hint_re": None,
+        },
+    ]
+
+
+def scan_workflow_files(target_dir: Path) -> list[dict[str, str]]:
+    wf_dir = target_dir / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return []
+    files: list[dict[str, str]] = []
+    for entry in sorted(wf_dir.iterdir(), key=lambda p: p.name):
+        if not entry.is_file():
+            continue
+        if not re.search(r"\.ya?ml$", entry.name, re.IGNORECASE):
+            continue
+        try:
+            text = entry.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        files.append(
+            {
+                "name": entry.name,
+                "relPath": f".github/workflows/{entry.name}",
+                "text": text,
+            }
+        )
+    return files
+
+
+def find_workflow_for_slot(
+    target_dir: Path,
+    workflows: list[dict[str, str]],
+    canonical_rel: str,
+    reusable_name: str,
+) -> dict[str, str] | None:
+    if canonical_rel and (target_dir / canonical_rel).is_file():
+        matched_text = next((w["text"] for w in workflows if w["relPath"] == canonical_rel), "")
+        return {"path": canonical_rel, "kind": "canonical", "text": matched_text}
+    if reusable_name:
+        uses_re = re.compile(
+            rf'^\s*uses:\s*["\']?[^#\r\n]*/{re.escape(reusable_name)}@',
+            re.MULTILINE,
+        )
+        for wf in workflows:
+            if uses_re.search(wf["text"]):
+                return {"path": wf["relPath"], "kind": "reusable", "text": wf["text"]}
+    return None
 
 
 def detect_github_repo(target_dir: Path) -> str:
@@ -116,6 +204,7 @@ def read_taskdock_config(base_dir: Path) -> dict[str, Any] | None:
             "mode": "warn",
         },
         "guideFiles": [],
+        "issueTemplate": "",
         "prTemplate": "",
         "tracks": [],
     }
@@ -245,6 +334,8 @@ def read_taskdock_config(base_dir: Path) -> dict[str, Any] | None:
             elif top_section == "agent":
                 if key == "prTemplate" and val:
                     result["prTemplate"] = val
+                elif key == "issueTemplate" and val:
+                    result["issueTemplate"] = val
         elif nested_indent == -1 or indent <= nested_indent:
             nested_section = key
             nested_indent = indent
@@ -297,12 +388,20 @@ def build_raw_branch_data_url(repo: str, branch: str = "taskdock-data", output_p
     return f"https://raw.githubusercontent.com/{repo}/{branch}/{clean_path}"
 
 
-def detect_snapshot_workflow_output(target_dir: Path) -> str:
-    wf_path = target_dir / ".github" / "workflows" / "taskdock-snapshot.yml"
-    if not wf_path.is_file():
+def detect_snapshot_workflow_output(
+    target_dir: Path, workflows: list[dict[str, str]] | None = None
+) -> str:
+    wf_list = workflows if workflows is not None else scan_workflow_files(target_dir)
+    matched = find_workflow_for_slot(
+        target_dir,
+        wf_list,
+        ".github/workflows/taskdock-snapshot.yml",
+        "reusable-snapshot.yml",
+    )
+    if not matched:
         return ""
     try:
-        text = wf_path.read_text(encoding="utf-8")
+        text = matched["text"] or (target_dir / matched["path"]).read_text(encoding="utf-8")
         m = re.search(r'^\s*output:\s*["\']?(artifact|branch|both)["\']?', text, re.MULTILINE)
         return m.group(1) if m else "artifact"
     except OSError:
@@ -777,30 +876,60 @@ def run_doctor(
 
     repo_mode = "headless" if (cfg and cfg.get("mode") == "headless") else "full"
 
-    # 2. Verify required TaskDock workflows (mode-aware)
-    required_workflows = get_required_workflows(cfg)
-    missing_workflows = [rel for rel in required_workflows if not (target_dir / rel).is_file()]
-    if not missing_workflows:
-        add_check(
-            "workflows.required",
-            "PASS",
-            f"All {len(required_workflows)} required TaskDock workflows found (mode: {repo_mode})",
+    # 2. Verify required TaskDock workflows (mode-aware, supports custom filenames calling reusable-*.yml)
+    scanned_workflows = scan_workflow_files(target_dir)
+    required_slots = get_required_workflow_slots(cfg)
+    missing_workflows: list[str] = []
+    reusable_aliases: list[str] = []
+    custom_headless_matches: list[str] = []
+
+    for slot in required_slots:
+        matched = find_workflow_for_slot(
+            target_dir, scanned_workflows, slot["canonical"], slot["reusable"]
         )
-    else:
+        if matched:
+            if matched["kind"] == "reusable" and matched["path"] != slot["canonical"]:
+                reusable_aliases.append(f"{slot['key']} -> {matched['path']}")
+            continue
+        custom_re = slot.get("custom_hint_re")
+        if repo_mode == "headless" and custom_re is not None:
+            custom_wf = next((wf for wf in scanned_workflows if custom_re.search(wf["name"])), None)
+            if custom_wf:
+                custom_headless_matches.append(f"{slot['key']} -> {custom_wf['relPath']}")
+                continue
+        missing_workflows.append(slot["canonical"])
+
+    if missing_workflows:
         add_check(
             "workflows.required",
             "FAIL",
             f"Missing required workflow(s): {', '.join(missing_workflows)}",
-            'Run "taskdock init --headless" to generate missing .github/workflows/taskdock-*.yml files (or set snapshot.customWorkflow in taskdock.yml).'
+            'Run "taskdock init --headless" to generate missing .github/workflows/taskdock-*.yml files (or reference TaskDock reusable-*.yml / set snapshot.customWorkflow in taskdock.yml).'
             if repo_mode == "headless"
             else 'Run "taskdock init" to generate missing .github/workflows/taskdock-*.yml files.',
+        )
+    elif custom_headless_matches:
+        alias_note = f"; reusable callers: {', '.join(reusable_aliases)}" if reusable_aliases else ""
+        add_check(
+            "workflows.required",
+            "WARN",
+            f"All {len(required_slots)} workflow slots covered (mode: {repo_mode}; custom workflow(s): {', '.join(custom_headless_matches)}{alias_note})",
+            "Custom workflows are supported in headless mode; migrate them to TaskDock reusable-*.yml whenever ready.",
+        )
+    else:
+        alias_note = f"; matched via reusable refs: {', '.join(reusable_aliases)}" if reusable_aliases else ""
+        add_check(
+            "workflows.required",
+            "PASS",
+            f"All {len(required_slots)} required TaskDock workflows found (mode: {repo_mode}{alias_note})",
         )
 
     # 2b. Optional governance workflow checks
     if cfg and cfg.get("bugTriage", {}).get("enabled"):
         bug_wf = ".github/workflows/taskdock-bug-triage.yml"
-        if (target_dir / bug_wf).is_file():
-            add_check("workflows.bugTriage", "PASS", f"{bug_wf} found (governance.bugTriage enabled)")
+        matched = find_workflow_for_slot(target_dir, scanned_workflows, bug_wf, "reusable-bug-triage.yml")
+        if matched:
+            add_check("workflows.bugTriage", "PASS", f"{matched['path']} found (governance.bugTriage enabled)")
         else:
             add_check(
                 "workflows.bugTriage",
@@ -810,11 +939,12 @@ def run_doctor(
             )
     if cfg and cfg.get("prGuard", {}).get("enabled"):
         guard_wf = ".github/workflows/taskdock-pr-guard.yml"
-        if (target_dir / guard_wf).is_file():
+        matched = find_workflow_for_slot(target_dir, scanned_workflows, guard_wf, "reusable-pr-guard.yml")
+        if matched:
             add_check(
                 "workflows.prGuard",
                 "PASS",
-                f"{guard_wf} found (governance.prGuard enabled, mode={cfg['prGuard'].get('mode', 'warn')})",
+                f"{matched['path']} found (governance.prGuard enabled, mode={cfg['prGuard'].get('mode', 'warn')})",
             )
         else:
             add_check(
@@ -825,11 +955,12 @@ def run_doctor(
             )
     if cfg and cfg.get("taskLint", {}).get("enabled"):
         lint_wf = ".github/workflows/taskdock-task-lint.yml"
-        if (target_dir / lint_wf).is_file():
+        matched = find_workflow_for_slot(target_dir, scanned_workflows, lint_wf, "reusable-task-lint.yml")
+        if matched:
             add_check(
                 "workflows.taskLint",
                 "PASS",
-                f"{lint_wf} found (governance.taskLint enabled, mode={cfg['taskLint'].get('mode', 'warn')})",
+                f"{matched['path']} found (governance.taskLint enabled, mode={cfg['taskLint'].get('mode', 'warn')})",
             )
         else:
             add_check(
@@ -839,8 +970,8 @@ def run_doctor(
                 'Run "taskdock init --with-task-lint" to scaffold the agent-ready task lint workflow.',
             )
 
-    # 3. Verify Issue template
-    issue_tpl = ".github/ISSUE_TEMPLATE/taskdock-task.yml"
+    # 3. Verify Issue template (configurable via agent.issueTemplate)
+    issue_tpl = (cfg or {}).get("issueTemplate") or ".github/ISSUE_TEMPLATE/taskdock-task.yml"
     if (target_dir / issue_tpl).is_file():
         add_check("templates.issue", "PASS", f"{issue_tpl} found")
     else:
@@ -848,7 +979,7 @@ def run_doctor(
             "templates.issue",
             "FAIL",
             f"Missing {issue_tpl}",
-            'Run "taskdock init" to scaffold the structured 4-section TaskDock issue template.',
+            'Run "taskdock init" to scaffold the structured 4-section TaskDock issue template, or set agent.issueTemplate in taskdock.yml.',
         )
 
     # 4. Verify PR template
@@ -932,7 +1063,22 @@ def run_doctor(
                 parsed = json.loads(local_snapshot.read_text(encoding="utf-8"))
                 err = validate_snapshot_object(parsed)
                 if err:
-                    add_check("snapshot.local", "FAIL", f"Invalid local snapshot ({local_snapshot}): {err}")
+                    if (
+                        repo_mode == "headless"
+                        and (cfg or {}).get("snapshot", {}).get("customWorkflow")
+                        and not source_override
+                        and isinstance(parsed, dict)
+                        and "schema" not in parsed
+                        and isinstance(parsed.get("tasks"), list)
+                    ):
+                        add_check(
+                            "snapshot.local",
+                            "WARN",
+                            f"Legacy custom headless snapshot at {local_snapshot} lacks schema: 1 ({len(parsed['tasks'])} tasks)",
+                            "Switch snapshot generation to reusable-snapshot.yml or emit schema: 1 to pass strict schema validation.",
+                        )
+                    else:
+                        add_check("snapshot.local", "FAIL", f"Invalid local snapshot ({local_snapshot}): {err}")
                 else:
                     add_check(
                         "snapshot.local",
@@ -1070,7 +1216,11 @@ def run_doctor(
             )
 
         snap_cfg = (cfg or {}).get("snapshot") or {}
-        snapshot_wf_output = detect_snapshot_workflow_output(target_dir) if repo_mode == "headless" else ""
+        snapshot_wf_output = (
+            detect_snapshot_workflow_output(target_dir, scanned_workflows)
+            if repo_mode == "headless"
+            else ""
+        )
         if source_is_url:
             snapshot_url = source_override
         elif snap_cfg.get("publicUrl"):
@@ -1370,6 +1520,7 @@ on:
 permissions:
   contents: read
   issues: write
+  pull-requests: read
 
 jobs:
   reconcile:

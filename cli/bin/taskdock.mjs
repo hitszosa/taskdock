@@ -9,7 +9,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import readline from 'node:readline/promises'
 import process from 'node:process'
 
-const DEFAULT_REF = 'v0.1'
+const DEFAULT_REF = 'v0.2'
 const VALID_STATUSES = new Set(['available', 'claimed', 'blocked', 'done', 'all'])
 const VALID_LOCALES = new Set(['zh-CN', 'en'])
 const VALID_PROMPT_MODES = new Set(['pure', 'cli'])
@@ -272,6 +272,7 @@ function readTaskdockConfig(baseDir) {
       mode: 'warn',
     },
     guideFiles: [],
+    issueTemplate: '',
     prTemplate: '',
     tracks: [],
   }
@@ -399,6 +400,7 @@ function readTaskdockConfig(baseDir) {
         else if (key === 'releaseAfterDays' && val !== '') result.releaseAfterDays = val
       } else if (topSection === 'agent') {
         if (key === 'prTemplate' && val) result.prTemplate = val
+        else if (key === 'issueTemplate' && val) result.issueTemplate = val
       }
     } else if (nestedIndent === -1 || indent <= nestedIndent) {
       nestedSection = key
@@ -610,10 +612,10 @@ function buildAgentPrompt(task, agent, locale, mode = 'pure', claimCmd = '/claim
       : `请帮我完成 ${task.repo} 的社区任务 #${task.number}：${task.title}`
     const steps = [
       `1. 先阅读仓库根目录规范文档（${guides}），遵守架构边界与隐私脱敏红线。`,
-      `2. 推荐入口文件：\n${entries}`,
+      `2. 推荐入口文件（请严格围绕以下范围修改，避免顺手改动无关文件、CI 工作流或 lockfile）：\n${entries}`,
       `3. 验收标准：\n${checklist}`,
-      `4. 本地验证命令：\n   ${verify}`,
-      `5. 完成后按 ${prTemplate} 填写中文说明，并在 PR 正文写上 Closes #${task.number}。`,
+      `4. 本地验证命令（修改完成后必须真实运行）：\n   ${verify}`,
+      `5. 完成后按 ${prTemplate} 填写中文说明，在 PR 正文写上 Closes #${task.number}，并粘贴上述本地验证命令的真实输出（勿留占位符）。`,
     ]
     if (mode === 'cli') {
       steps.unshift(
@@ -628,10 +630,10 @@ function buildAgentPrompt(task, agent, locale, mode = 'pure', claimCmd = '/claim
     : `Please complete task #${task.number} in ${task.repo}: ${task.title}`
   const steps = [
     `1. Read repository guidelines (${guides}) first and respect module boundaries & privacy rules.`,
-    `2. Recommended entry files:\n${entries}`,
+    `2. Recommended entry files (keep edits strictly scoped here; avoid touching unrelated files, CI workflows, or lockfiles):\n${entries}`,
     `3. Acceptance checklist:\n${checklist}`,
-    `4. Local verification command:\n   ${verify}`,
-    `5. Fill in ${prTemplate} and include "Closes #${task.number}" in your PR description.`,
+    `4. Local verification command (run after your final edit):\n   ${verify}`,
+    `5. Fill in ${prTemplate}, include "Closes #${task.number}", and paste real local verification output (no placeholders) in your PR description.`,
   ]
   if (mode === 'cli') {
     steps.unshift(
@@ -880,22 +882,114 @@ async function runClaim(opts) {
   }
 }
 
-const BASE_WORKFLOWS = [
-  '.github/workflows/taskdock-claim.yml',
-  '.github/workflows/taskdock-stale.yml',
-  '.github/workflows/taskdock-reconcile.yml',
-  '.github/workflows/taskdock-pr-hygiene.yml',
+const BASE_WORKFLOW_SLOTS = [
+  {
+    key: 'claim',
+    canonical: '.github/workflows/taskdock-claim.yml',
+    reusable: 'reusable-claim.yml',
+    customHintRe: null,
+  },
+  {
+    key: 'stale',
+    canonical: '.github/workflows/taskdock-stale.yml',
+    reusable: 'reusable-stale-claims.yml',
+    customHintRe: null,
+  },
+  {
+    key: 'reconcile',
+    canonical: '.github/workflows/taskdock-reconcile.yml',
+    reusable: 'reusable-reconcile.yml',
+    customHintRe: /reconcil/i,
+  },
+  {
+    key: 'prHygiene',
+    canonical: '.github/workflows/taskdock-pr-hygiene.yml',
+    reusable: 'reusable-pr-hygiene.yml',
+    customHintRe: /pr[-_]?hygiene|pii/i,
+  },
 ]
 
-function getRequiredWorkflows(cfg) {
+function getRequiredWorkflowSlots(cfg) {
   if (cfg?.mode === 'headless') {
     const customWf = cfg?.snapshot?.customWorkflow
     if (customWf) {
-      return [...BASE_WORKFLOWS, customWf]
+      return [
+        ...BASE_WORKFLOW_SLOTS,
+        {
+          key: 'snapshot',
+          canonical: customWf,
+          reusable: '',
+          customHintRe: null,
+        },
+      ]
     }
-    return [...BASE_WORKFLOWS, '.github/workflows/taskdock-snapshot.yml']
+    return [
+      ...BASE_WORKFLOW_SLOTS,
+      {
+        key: 'snapshot',
+        canonical: '.github/workflows/taskdock-snapshot.yml',
+        reusable: 'reusable-snapshot.yml',
+        customHintRe: null,
+      },
+    ]
   }
-  return [...BASE_WORKFLOWS, '.github/workflows/taskdock-portal.yml']
+  return [
+    ...BASE_WORKFLOW_SLOTS,
+    {
+      key: 'portal',
+      canonical: '.github/workflows/taskdock-portal.yml',
+      reusable: 'reusable-portal-publish.yml',
+      customHintRe: null,
+    },
+  ]
+}
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function scanWorkflowFiles(targetDir) {
+  const wfDir = path.join(targetDir, '.github', 'workflows')
+  if (!fs.existsSync(wfDir)) return []
+  let entries = []
+  try {
+    entries = fs.readdirSync(wfDir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const files = []
+  for (const entry of entries) {
+    if (!entry.isFile()) continue
+    if (!/\.ya?ml$/i.test(entry.name)) continue
+    const absPath = path.join(wfDir, entry.name)
+    let text = ''
+    try {
+      text = fs.readFileSync(absPath, 'utf8')
+    } catch {
+      text = ''
+    }
+    files.push({
+      name: entry.name,
+      relPath: `.github/workflows/${entry.name}`,
+      text,
+    })
+  }
+  return files
+}
+
+function findWorkflowForSlot(targetDir, workflows, canonicalRel, reusableName) {
+  if (canonicalRel && fs.existsSync(path.join(targetDir, canonicalRel))) {
+    return { path: canonicalRel, kind: 'canonical', text: workflows.find((w) => w.relPath === canonicalRel)?.text || '' }
+  }
+  if (reusableName) {
+    const usesRe = new RegExp(`^\\s*uses:\\s*["']?[^#\\r\\n]*\\/${escapeRegExp(reusableName)}@`, 'm')
+    for (const wf of workflows) {
+      if (usesRe.test(wf.text)) {
+        return { path: wf.relPath, kind: 'reusable', text: wf.text }
+      }
+    }
+  }
+  return null
 }
 
 function shellQuote(value) {
@@ -1307,11 +1401,17 @@ function validateSnapshotObject(data) {
   return ''
 }
 
-function detectSnapshotWorkflowOutput(targetDir) {
-  const wfPath = path.join(targetDir, '.github', 'workflows', 'taskdock-snapshot.yml')
-  if (!fs.existsSync(wfPath)) return ''
+function detectSnapshotWorkflowOutput(targetDir, workflows = null) {
+  const wfList = workflows || scanWorkflowFiles(targetDir)
+  const matched = findWorkflowForSlot(
+    targetDir,
+    wfList,
+    '.github/workflows/taskdock-snapshot.yml',
+    'reusable-snapshot.yml',
+  )
+  if (!matched) return ''
   try {
-    const text = fs.readFileSync(wfPath, 'utf8')
+    const text = matched.text || fs.readFileSync(path.join(targetDir, matched.path), 'utf8')
     const m = text.match(/^\s*output:\s*["']?(artifact|branch|both)["']?/m)
     return m ? m[1] : 'artifact'
   } catch {
@@ -1388,31 +1488,63 @@ async function runDoctor(opts) {
 
   const repoMode = cfg?.mode === 'headless' ? 'headless' : 'full'
 
-  // 2. Verify required TaskDock workflows (mode-aware)
-  const requiredWorkflows = getRequiredWorkflows(cfg)
-  const missingWorkflows = requiredWorkflows.filter((rel) => !fs.existsSync(path.join(targetDir, rel)))
-  if (missingWorkflows.length === 0) {
-    addCheck(
-      'workflows.required',
-      'PASS',
-      `All ${requiredWorkflows.length} required TaskDock workflows found (mode: ${repoMode})`,
-    )
-  } else {
+  // 2. Verify required TaskDock workflows (mode-aware, supports custom filenames calling reusable-*.yml)
+  const scannedWorkflows = scanWorkflowFiles(targetDir)
+  const requiredSlots = getRequiredWorkflowSlots(cfg)
+  const missingWorkflows = []
+  const reusableAliases = []
+  const customHeadlessMatches = []
+
+  for (const slot of requiredSlots) {
+    const match = findWorkflowForSlot(targetDir, scannedWorkflows, slot.canonical, slot.reusable)
+    if (match) {
+      if (match.kind === 'reusable' && match.path !== slot.canonical) {
+        reusableAliases.push(`${slot.key} -> ${match.path}`)
+      }
+      continue
+    }
+    if (repoMode === 'headless' && slot.customHintRe) {
+      const customWf = scannedWorkflows.find((wf) => slot.customHintRe.test(wf.name))
+      if (customWf) {
+        customHeadlessMatches.push(`${slot.key} -> ${customWf.relPath}`)
+        continue
+      }
+    }
+    missingWorkflows.push(slot.canonical)
+  }
+
+  if (missingWorkflows.length > 0) {
     addCheck(
       'workflows.required',
       'FAIL',
       `Missing required workflow(s): ${missingWorkflows.join(', ')}`,
       repoMode === 'headless'
-        ? 'Run "taskdock init --headless" to generate missing .github/workflows/taskdock-*.yml files (or set snapshot.customWorkflow in taskdock.yml).'
+        ? 'Run "taskdock init --headless" to generate missing .github/workflows/taskdock-*.yml files (or reference TaskDock reusable-*.yml / set snapshot.customWorkflow in taskdock.yml).'
         : 'Run "taskdock init" to generate missing .github/workflows/taskdock-*.yml files.',
+    )
+  } else if (customHeadlessMatches.length > 0) {
+    const aliasNote = reusableAliases.length > 0 ? `; reusable callers: ${reusableAliases.join(', ')}` : ''
+    addCheck(
+      'workflows.required',
+      'WARN',
+      `All ${requiredSlots.length} workflow slots covered (mode: ${repoMode}; custom workflow(s): ${customHeadlessMatches.join(', ')}${aliasNote})`,
+      'Custom workflows are supported in headless mode; migrate them to TaskDock reusable-*.yml whenever ready.',
+    )
+  } else {
+    const aliasNote = reusableAliases.length > 0 ? `; matched via reusable refs: ${reusableAliases.join(', ')}` : ''
+    addCheck(
+      'workflows.required',
+      'PASS',
+      `All ${requiredSlots.length} required TaskDock workflows found (mode: ${repoMode}${aliasNote})`,
     )
   }
 
   // 2b. Optional governance workflow checks when enabled in taskdock.yml
   if (cfg?.bugTriage?.enabled) {
     const bugTriageWf = '.github/workflows/taskdock-bug-triage.yml'
-    if (fs.existsSync(path.join(targetDir, bugTriageWf))) {
-      addCheck('workflows.bugTriage', 'PASS', `${bugTriageWf} found (governance.bugTriage enabled)`)
+    const matched = findWorkflowForSlot(targetDir, scannedWorkflows, bugTriageWf, 'reusable-bug-triage.yml')
+    if (matched) {
+      addCheck('workflows.bugTriage', 'PASS', `${matched.path} found (governance.bugTriage enabled)`)
     } else {
       addCheck(
         'workflows.bugTriage',
@@ -1424,8 +1556,9 @@ async function runDoctor(opts) {
   }
   if (cfg?.prGuard?.enabled) {
     const prGuardWf = '.github/workflows/taskdock-pr-guard.yml'
-    if (fs.existsSync(path.join(targetDir, prGuardWf))) {
-      addCheck('workflows.prGuard', 'PASS', `${prGuardWf} found (governance.prGuard enabled, mode=${cfg.prGuard.mode})`)
+    const matched = findWorkflowForSlot(targetDir, scannedWorkflows, prGuardWf, 'reusable-pr-guard.yml')
+    if (matched) {
+      addCheck('workflows.prGuard', 'PASS', `${matched.path} found (governance.prGuard enabled, mode=${cfg.prGuard.mode})`)
     } else {
       addCheck(
         'workflows.prGuard',
@@ -1437,8 +1570,9 @@ async function runDoctor(opts) {
   }
   if (cfg?.taskLint?.enabled) {
     const taskLintWf = '.github/workflows/taskdock-task-lint.yml'
-    if (fs.existsSync(path.join(targetDir, taskLintWf))) {
-      addCheck('workflows.taskLint', 'PASS', `${taskLintWf} found (governance.taskLint enabled, mode=${cfg.taskLint.mode})`)
+    const matched = findWorkflowForSlot(targetDir, scannedWorkflows, taskLintWf, 'reusable-task-lint.yml')
+    if (matched) {
+      addCheck('workflows.taskLint', 'PASS', `${matched.path} found (governance.taskLint enabled, mode=${cfg.taskLint.mode})`)
     } else {
       addCheck(
         'workflows.taskLint',
@@ -1449,8 +1583,8 @@ async function runDoctor(opts) {
     }
   }
 
-  // 3. Verify Issue template
-  const issueTemplateRel = '.github/ISSUE_TEMPLATE/taskdock-task.yml'
+  // 3. Verify Issue template (configurable via agent.issueTemplate)
+  const issueTemplateRel = cfg?.issueTemplate || '.github/ISSUE_TEMPLATE/taskdock-task.yml'
   if (fs.existsSync(path.join(targetDir, issueTemplateRel))) {
     addCheck('templates.issue', 'PASS', `${issueTemplateRel} found`)
   } else {
@@ -1458,7 +1592,7 @@ async function runDoctor(opts) {
       'templates.issue',
       'FAIL',
       `Missing ${issueTemplateRel}`,
-      'Run "taskdock init" to scaffold the structured 4-section TaskDock issue template.',
+      'Run "taskdock init" to scaffold the structured 4-section TaskDock issue template, or set agent.issueTemplate in taskdock.yml.',
     )
   }
 
@@ -1547,7 +1681,24 @@ async function runDoctor(opts) {
         const parsed = JSON.parse(fs.readFileSync(localSnapshotPath, 'utf8'))
         const err = validateSnapshotObject(parsed)
         if (err) {
-          addCheck('snapshot.local', 'FAIL', `Invalid local snapshot (${localSnapshotPath}): ${err}`)
+          if (
+            repoMode === 'headless' &&
+            cfg?.snapshot?.customWorkflow &&
+            !opts.source &&
+            parsed &&
+            typeof parsed === 'object' &&
+            parsed.schema === undefined &&
+            Array.isArray(parsed.tasks)
+          ) {
+            addCheck(
+              'snapshot.local',
+              'WARN',
+              `Legacy custom headless snapshot at ${localSnapshotPath} lacks schema: 1 (${parsed.tasks.length} tasks)`,
+              'Switch snapshot generation to reusable-snapshot.yml or emit schema: 1 to pass strict schema validation.',
+            )
+          } else {
+            addCheck('snapshot.local', 'FAIL', `Invalid local snapshot (${localSnapshotPath}): ${err}`)
+          }
         } else {
           addCheck(
             'snapshot.local',
@@ -1713,7 +1864,7 @@ async function runDoctor(opts) {
     }
 
     // 8c. Probe live community-data.json schema v1 health
-    const snapshotWfOutput = repoMode === 'headless' ? detectSnapshotWorkflowOutput(targetDir) : ''
+    const snapshotWfOutput = repoMode === 'headless' ? detectSnapshotWorkflowOutput(targetDir, scannedWorkflows) : ''
     let snapshotUrl = ''
     if (sourceIsUrl) {
       snapshotUrl = opts.source
@@ -2014,6 +2165,7 @@ on:
 permissions:
   contents: read
   issues: write
+  pull-requests: read
 
 jobs:
   reconcile:

@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v7
+        env:
+          CONFIG_PATH: ${{ inputs.config_path }}
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -29,6 +31,98 @@ jobs:
             const sender = comment.user.login;
             const body = (comment.body || '').trim();
             const firstToken = (body.split(/\s+/)[0] || '').toLowerCase();
+
+            // Minimal zero-dependency block-scoped YAML subset parser (supports inline lists & comments)
+            const stripComment = (line) => {
+              let inSingle = false;
+              let inDouble = false;
+              let escaped = false;
+              for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (escaped) { escaped = false; continue; }
+                if (ch === '\\' && inDouble) { escaped = true; continue; }
+                if (ch === "'" && !inDouble) inSingle = !inSingle;
+                else if (ch === '"' && !inSingle) inDouble = !inDouble;
+                else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(line[i - 1]))) {
+                  return line.slice(0, i).trimEnd();
+                }
+              }
+              return line.trimEnd();
+            };
+
+            const unquote = (val) => {
+              const s = String(val || '').trim();
+              if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+                return s.slice(1, -1);
+              }
+              return s;
+            };
+
+            const extractBlock = (text, key) => {
+              const lines = String(text || '').split(/\r?\n/);
+              const headerRe = new RegExp(`^(\\s*)${key}:\\s*(?:#.*)?$`);
+              for (let i = 0; i < lines.length; i++) {
+                const m = lines[i].match(headerRe);
+                if (!m) continue;
+                const baseIndent = m[1].length;
+                const block = [];
+                for (let j = i + 1; j < lines.length; j++) {
+                  const rawLine = lines[j];
+                  if (!rawLine.trim() || /^\s*#/.test(rawLine)) {
+                    block.push(rawLine);
+                    continue;
+                  }
+                  const indent = rawLine.match(/^(\s*)/)[1].length;
+                  if (indent <= baseIndent) break;
+                  block.push(rawLine);
+                }
+                return block.join('\n');
+              }
+              return '';
+            };
+
+            const pickScalar = (text, key) => {
+              const lines = String(text || '').split(/\r?\n/);
+              const re = new RegExp(`^\\s*${key}:\\s*(.+)$`);
+              for (const rawLine of lines) {
+                const cleaned = stripComment(rawLine);
+                const m = cleaned.match(re);
+                if (m) return unquote(m[1]);
+              }
+              return null;
+            };
+
+            const pickList = (text, key) => {
+              const lines = String(text || '').split(/\r?\n/);
+              const keyRe = new RegExp(`^(\\s*)${key}:\\s*(.*)$`);
+              for (let i = 0; i < lines.length; i++) {
+                const cleaned = stripComment(lines[i]);
+                const m = cleaned.match(keyRe);
+                if (!m) continue;
+                const baseIndent = m[1].length;
+                const rest = m[2].trim();
+                if (rest.startsWith('[') && rest.endsWith(']')) {
+                  const inner = rest.slice(1, -1).trim();
+                  if (!inner) return [];
+                  return inner.split(',').map(s => unquote(s)).filter(Boolean);
+                }
+                if (rest) return [unquote(rest)].filter(Boolean);
+                const items = [];
+                for (let j = i + 1; j < lines.length; j++) {
+                  const rawItem = stripComment(lines[j]);
+                  if (!rawItem.trim()) continue;
+                  const indent = rawItem.match(/^(\s*)/)[1].length;
+                  if (indent <= baseIndent) break;
+                  const itemMatch = rawItem.match(/^\s*-\s+(.+)$/);
+                  if (itemMatch) {
+                    const val = unquote(itemMatch[1]);
+                    if (val) items.push(val);
+                  }
+                }
+                return items;
+              }
+              return null;
+            };
 
             // Load config from caller repo via GitHub API (zero checkout overhead)
             let locale = 'en';
@@ -45,30 +139,37 @@ jobs:
               const res = await github.rest.repos.getContent({
                 owner,
                 repo,
-                path: '${{ inputs.config_path }}'
+                path: process.env.CONFIG_PATH || 'taskdock.yml'
               });
               const raw = Buffer.from(res.data.content, 'base64').toString('utf-8');
-              const pickList = (key) => {
-                const m = raw.match(new RegExp(`^\\s*${key}:\\s*\\n((?:\\s+-\\s+.*\\n?)+)`, 'm'));
-                if (!m) return null;
-                return m[1]
-                  .split('\n')
-                  .map(s => s.replace(/^\s*-\s*/, '').trim().replace(/^["']|["']$/g, ''))
-                  .filter(Boolean);
-              };
-              const locMatch = raw.match(/^\s*locale:\s*["']?(zh-CN|en)["']?/m);
-              if (locMatch) locale = locMatch[1];
-              const rdMatch = raw.match(/^\s*remindAfterDays:\s*(\d+)/m);
-              if (rdMatch) remindDays = parseInt(rdMatch[1], 10);
-              const relMatch = raw.match(/^\s*releaseAfterDays:\s*(\d+)/m);
-              if (relMatch) releaseDays = parseInt(relMatch[1], 10);
+              const projectBlock = extractBlock(raw, 'project');
+              const locVal = pickScalar(projectBlock || raw, 'locale');
+              if (locVal === 'zh-CN' || locVal === 'en') locale = locVal;
 
-              claimCmds = (pickList('claimCommands') || claimCmds).map(s => s.toLowerCase());
-              unclaimCmds = (pickList('unclaimCommands') || unclaimCmds).map(s => s.toLowerCase());
-              availLabels = pickList('available') || availLabels;
-              claimedLabels = pickList('claimed') || claimedLabels;
-              blockedLabels = pickList('blocked') || blockedLabels;
-              guideFiles = pickList('guideFiles') || guideFiles;
+              const govBlock = extractBlock(raw, 'governance');
+              const rdVal = parseInt(pickScalar(govBlock || raw, 'remindAfterDays') || '', 10);
+              if (Number.isFinite(rdVal) && rdVal >= 1) remindDays = rdVal;
+              const relVal = parseInt(pickScalar(govBlock || raw, 'releaseAfterDays') || '', 10);
+              if (Number.isFinite(relVal) && relVal > remindDays) releaseDays = relVal;
+
+              const parsedClaim = pickList(govBlock || raw, 'claimCommands');
+              if (parsedClaim && parsedClaim.length > 0) claimCmds = parsedClaim.map(s => s.toLowerCase());
+              const parsedUnclaim = pickList(govBlock || raw, 'unclaimCommands');
+              if (parsedUnclaim && parsedUnclaim.length > 0) unclaimCmds = parsedUnclaim.map(s => s.toLowerCase());
+
+              const labelsBlock = extractBlock(govBlock || raw, 'labels');
+              if (labelsBlock) {
+                const parsedAvail = pickList(labelsBlock, 'available');
+                if (parsedAvail && parsedAvail.length > 0) availLabels = parsedAvail;
+                const parsedClaimed = pickList(labelsBlock, 'claimed');
+                if (parsedClaimed && parsedClaimed.length > 0) claimedLabels = parsedClaimed;
+                const parsedBlocked = pickList(labelsBlock, 'blocked');
+                if (parsedBlocked && parsedBlocked.length > 0) blockedLabels = parsedBlocked;
+              }
+
+              const agentBlock = extractBlock(raw, 'agent');
+              const parsedGuides = pickList(agentBlock || raw, 'guideFiles');
+              if (parsedGuides && parsedGuides.length > 0) guideFiles = parsedGuides;
             } catch (_) {
               // Fallback cleanly to defaults
             }

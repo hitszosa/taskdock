@@ -19,12 +19,106 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v7
+        env:
+          CONFIG_PATH: ${{ inputs.config_path }}
         with:
           script: |
             const { owner, repo } = context.repo;
             const now = Date.now();
             const DAY_MS = 24 * 60 * 60 * 1000;
             const MARKER = '<!-- taskdock-claim-stale-reminder -->';
+
+            // Minimal zero-dependency block-scoped YAML subset parser (supports inline lists & comments)
+            const stripComment = (line) => {
+              let inSingle = false;
+              let inDouble = false;
+              let escaped = false;
+              for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (escaped) { escaped = false; continue; }
+                if (ch === '\\' && inDouble) { escaped = true; continue; }
+                if (ch === "'" && !inDouble) inSingle = !inSingle;
+                else if (ch === '"' && !inSingle) inDouble = !inDouble;
+                else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(line[i - 1]))) {
+                  return line.slice(0, i).trimEnd();
+                }
+              }
+              return line.trimEnd();
+            };
+
+            const unquote = (val) => {
+              const s = String(val || '').trim();
+              if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+                return s.slice(1, -1);
+              }
+              return s;
+            };
+
+            const extractBlock = (text, key) => {
+              const lines = String(text || '').split(/\r?\n/);
+              const headerRe = new RegExp(`^(\\s*)${key}:\\s*(?:#.*)?$`);
+              for (let i = 0; i < lines.length; i++) {
+                const m = lines[i].match(headerRe);
+                if (!m) continue;
+                const baseIndent = m[1].length;
+                const block = [];
+                for (let j = i + 1; j < lines.length; j++) {
+                  const rawLine = lines[j];
+                  if (!rawLine.trim() || /^\s*#/.test(rawLine)) {
+                    block.push(rawLine);
+                    continue;
+                  }
+                  const indent = rawLine.match(/^(\s*)/)[1].length;
+                  if (indent <= baseIndent) break;
+                  block.push(rawLine);
+                }
+                return block.join('\n');
+              }
+              return '';
+            };
+
+            const pickScalar = (text, key) => {
+              const lines = String(text || '').split(/\r?\n/);
+              const re = new RegExp(`^\\s*${key}:\\s*(.+)$`);
+              for (const rawLine of lines) {
+                const cleaned = stripComment(rawLine);
+                const m = cleaned.match(re);
+                if (m) return unquote(m[1]);
+              }
+              return null;
+            };
+
+            const pickList = (text, key) => {
+              const lines = String(text || '').split(/\r?\n/);
+              const keyRe = new RegExp(`^(\\s*)${key}:\\s*(.*)$`);
+              for (let i = 0; i < lines.length; i++) {
+                const cleaned = stripComment(lines[i]);
+                const m = cleaned.match(keyRe);
+                if (!m) continue;
+                const baseIndent = m[1].length;
+                const rest = m[2].trim();
+                if (rest.startsWith('[') && rest.endsWith(']')) {
+                  const inner = rest.slice(1, -1).trim();
+                  if (!inner) return [];
+                  return inner.split(',').map(s => unquote(s)).filter(Boolean);
+                }
+                if (rest) return [unquote(rest)].filter(Boolean);
+                const items = [];
+                for (let j = i + 1; j < lines.length; j++) {
+                  const rawItem = stripComment(lines[j]);
+                  if (!rawItem.trim()) continue;
+                  const indent = rawItem.match(/^(\s*)/)[1].length;
+                  if (indent <= baseIndent) break;
+                  const itemMatch = rawItem.match(/^\s*-\s+(.+)$/);
+                  if (itemMatch) {
+                    const val = unquote(itemMatch[1]);
+                    if (val) items.push(val);
+                  }
+                }
+                return items;
+              }
+              return null;
+            };
 
             let locale = 'en';
             let remindDays = 7;
@@ -33,20 +127,29 @@ jobs:
             let primaryClaimed = 'status: claimed';
 
             try {
-              const res = await github.rest.repos.getContent({ owner, repo, path: '${{ inputs.config_path }}' });
+              const res = await github.rest.repos.getContent({
+                owner,
+                repo,
+                path: process.env.CONFIG_PATH || 'taskdock.yml'
+              });
               const raw = Buffer.from(res.data.content, 'base64').toString('utf-8');
-              const pickFirst = (key) => {
-                const m = raw.match(new RegExp(`^\\s*${key}:\\s*\\n(?:\\s+-\\s+(.*))`, 'm'));
-                return m ? m[1].trim().replace(/^["']|["']$/g, '') : null;
-              };
-              const locM = raw.match(/^\s*locale:\s*["']?(zh-CN|en)["']?/m);
-              if (locM) locale = locM[1];
-              const remM = raw.match(/^\s*remindAfterDays:\s*(\d+)/m);
-              if (remM) remindDays = parseInt(remM[1], 10);
-              const relM = raw.match(/^\s*releaseAfterDays:\s*(\d+)/m);
-              if (relM) releaseDays = parseInt(relM[1], 10);
-              primaryAvail = pickFirst('available') || primaryAvail;
-              primaryClaimed = pickFirst('claimed') || primaryClaimed;
+              const projectBlock = extractBlock(raw, 'project');
+              const locVal = pickScalar(projectBlock || raw, 'locale');
+              if (locVal === 'zh-CN' || locVal === 'en') locale = locVal;
+
+              const govBlock = extractBlock(raw, 'governance');
+              const remVal = parseInt(pickScalar(govBlock || raw, 'remindAfterDays') || '', 10);
+              if (Number.isFinite(remVal) && remVal >= 1) remindDays = remVal;
+              const relVal = parseInt(pickScalar(govBlock || raw, 'releaseAfterDays') || '', 10);
+              if (Number.isFinite(relVal) && relVal > remindDays) releaseDays = relVal;
+
+              const labelsBlock = extractBlock(govBlock || raw, 'labels');
+              if (labelsBlock) {
+                const availList = pickList(labelsBlock, 'available');
+                if (availList && availList.length > 0) primaryAvail = availList[0];
+                const claimedList = pickList(labelsBlock, 'claimed');
+                if (claimedList && claimedList.length > 0) primaryClaimed = claimedList[0];
+              }
             } catch (_) {}
 
             const zh = locale === 'zh-CN';
