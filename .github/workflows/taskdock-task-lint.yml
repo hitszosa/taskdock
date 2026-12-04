@@ -1,0 +1,17 @@
+name: TaskDock Task Lint
+
+on:
+  issues:
+    types: [ opened, edited, labeled, reopened ]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  lint:
+    uses: ./.github/workflows/reusable-task-lint.yml
+    with:
+      config_path: taskdock.yml
+      taskdock_ref: main
+    secrets: inherit

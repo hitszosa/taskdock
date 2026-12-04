@@ -49,6 +49,21 @@ governance:
       - "难度: 进阶"
     bug:
       - "bug"
+  prGuard:
+    enabled: true
+    mode: warn
+    autoClose: false
+    exemptMaintainers: true
+    vouch:
+      enabled: auto
+      file: .github/VOUCHED.td
+      unvouchedPolicy: require-claim
+      denouncedPolicy: block
+  taskLint:
+    enabled: true
+    mode: warn
+    checkEntryPaths: true
+    allowNewMarker: "(new)"
 
 agent:
   guideFiles:

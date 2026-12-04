@@ -1,0 +1,47 @@
+name: TaskDock Reusable Task Lint (Agent-Ready)
+
+on:
+  workflow_call:
+    inputs:
+      config_path:
+        description: Path to taskdock.yml on the default branch
+        required: false
+        type: string
+        default: taskdock.yml
+      taskdock_ref:
+        description: TaskDock release tag or branch to execute
+        required: false
+        type: string
+        default: v0.2
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  task-lint:
+    if: ${{ !github.event.issue.pull_request }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: kajimi16/taskdock
+          ref: ${{ inputs.taskdock_ref }}
+          path: taskdock-core
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Lint task issue 4-section spec & default-branch Entry Files
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CONFIG_PATH: ${{ inputs.config_path }}
+        run: |
+          python3 -B taskdock-core/engine/task_lint.py \
+            --event-path "$GITHUB_EVENT_PATH" \
+            --repo "$GITHUB_REPOSITORY" \
+            --config "$CONFIG_PATH" \
+            --apply

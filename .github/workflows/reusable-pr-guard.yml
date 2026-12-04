@@ -1,0 +1,52 @@
+name: TaskDock Reusable PR Guard (Anti-Slop)
+
+on:
+  workflow_call:
+    inputs:
+      config_path:
+        description: Path to taskdock.yml on the PR base branch
+        required: false
+        type: string
+        default: taskdock.yml
+      taskdock_ref:
+        description: TaskDock release tag or branch to execute
+        required: false
+        type: string
+        default: v0.2
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  pr-guard:
+    if: ${{ github.event_name == 'pull_request_target' || github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      # SECURITY INVARIANT:
+      # Never check out the caller repository or PR head commit inside pull_request_target.
+      # Only the trusted TaskDock engine repo is checked out; caller taskdock.yml and
+      # optional VOUCHED.td are fetched strictly from base.ref via the GitHub REST API.
+      - uses: actions/checkout@v4
+        with:
+          repository: kajimi16/taskdock
+          ref: ${{ inputs.taskdock_ref }}
+          path: taskdock-core
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run TaskDock Anti-Slop PR Guard (pure API, zero caller checkout)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CONFIG_PATH: ${{ inputs.config_path }}
+        run: |
+          python3 -B taskdock-core/engine/pr_guard.py \
+            --event-path "$GITHUB_EVENT_PATH" \
+            --repo "$GITHUB_REPOSITORY" \
+            --config "$CONFIG_PATH" \
+            --apply
