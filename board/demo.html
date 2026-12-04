@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>&lt;taskdock-board&gt; Demo</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 28px 18px 60px;
+        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #f8fafc;
+        color: #0f172a;
+      }
+      html.dark body {
+        background: #0b1120;
+        color: #f1f5f9;
+      }
+      .shell {
+        max-width: 980px;
+        margin: 0 auto;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 18px;
+        padding: 12px;
+        border-radius: 12px;
+        border: 1px solid #cbd5e1;
+        background: rgba(148, 163, 184, 0.08);
+      }
+      button, select {
+        padding: 6px 10px;
+        border-radius: 8px;
+        border: 1px solid #94a3b8;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <h1>&lt;taskdock-board&gt; Zero-Dependency Web Component Demo</h1>
+      <div class="controls">
+        <button id="toggle-theme" type="button">Toggle Host Dark Class</button>
+        <select id="sel-locale">
+          <option value="zh-CN">zh-CN</option>
+          <option value="en">en</option>
+        </select>
+        <select id="sel-density">
+          <option value="card">density: card</option>
+          <option value="compact">density: compact</option>
+        </select>
+        <select id="sel-accent">
+          <option value="">Accent: default</option>
+          <option value="#059669">Accent: Emerald</option>
+          <option value="#7C3AED">Accent: Violet</option>
+          <option value="#EA580C">Accent: Orange</option>
+        </select>
+      </div>
+
+      <taskdock-board id="board" locale="zh-CN" theme="auto"></taskdock-board>
+    </div>
+
+    <script type="module">
+      import './dist/taskdock-board.js'
+
+      const board = document.getElementById('board')
+      const sampleSnapshot = {
+        schema: 1,
+        generatedAt: new Date().toISOString(),
+        project: {
+          name: 'TaskDock Demo',
+          locale: 'zh-CN',
+          accentColor: '#2563EB',
+          repos: ['kajimi16/taskdock'],
+        },
+        governance: { claimCommands: ['/claim', '/认领'] },
+        agent: {
+          guideFiles: ['AGENTS.md', 'CONTRIBUTING.md'],
+          prTemplate: '.github/pull_request_template.md',
+          defaultVerifyCmd: 'node --test board/tests/board.test.mjs',
+        },
+        tracks: [
+          { key: 'engine', label: { 'zh-CN': '引擎与护栏', en: 'Engine & Guardrails' }, total: 2, available: 1, claimed: 1, done: 0 },
+          { key: 'portal', label: { 'zh-CN': '嵌入组件', en: 'Embeddable Board' }, total: 1, available: 1, claimed: 0, done: 0 },
+        ],
+        tasks: [
+          {
+            number: 12,
+            repo: 'kajimi16/taskdock',
+            repoShort: 'taskdock',
+            kind: 'task',
+            title: 'Add Astro & VitePress theme presets for <taskdock-board>',
+            url: 'https://github.com/kajimi16/taskdock/issues/12',
+            commentUrl: 'https://github.com/kajimi16/taskdock/issues/12#new_comment_field',
+            state: 'open',
+            status: 'available',
+            track: 'portal',
+            difficulty: 'good-first',
+            milestone: 'v0.3',
+            summary: 'Document CSS token recipes for VitePress and Docusaurus dark/light sync.',
+            goal: 'Add verified theme snippet presets for VitePress, Docusaurus, and Astro.',
+            entries: ['docs/embed-board.md', 'board/src/styles.ts'],
+            checklist: ['Verify CSS token inheritance in VitePress', 'Confirm dark mode toggle sync'],
+            verifyCmd: 'node board/build.mjs && node --test board/tests/board.test.mjs',
+            labels: ['status: available', 'good first issue', 'track: portal'],
+            assignees: [],
+            comments: 2,
+            createdAt: '2026-12-03T10:00:00Z',
+            updatedAt: new Date().toISOString(),
+          },
+          {
+            number: 14,
+            repo: 'kajimi16/taskdock',
+            repoShort: 'taskdock',
+            kind: 'task',
+            title: 'Support custom badge rules in taskdock.yml',
+            url: 'https://github.com/kajimi16/taskdock/issues/14',
+            commentUrl: 'https://github.com/kajimi16/taskdock/issues/14#new_comment_field',
+            state: 'open',
+            status: 'claimed',
+            track: 'engine',
+            difficulty: 'standard',
+            milestone: 'v0.3',
+            summary: 'Allow repos to declare custom contributor badges such as cross-platform.',
+            goal: 'Extend engine/config.py and engine/generate.py to support declarative badge rules.',
+            entries: ['engine/config.py', 'engine/generate.py', 'engine/tests/test_engine.py'],
+            checklist: ['Add schema validation', 'Add unit tests'],
+            verifyCmd: 'python3 -B -m unittest discover -s engine/tests -v',
+            labels: ['status: claimed', 'track: engine'],
+            assignees: [{ login: 'octocat', avatarUrl: 'https://github.com/octocat.png', url: 'https://github.com/octocat' }],
+            comments: 4,
+            createdAt: '2026-12-02T10:00:00Z',
+            updatedAt: '2026-12-04T02:00:00Z',
+          },
+        ],
+      }
+
+      board.data = sampleSnapshot
+
+      document.getElementById('toggle-theme').addEventListener('click', () => {
+        document.documentElement.classList.toggle('dark')
+      })
+      document.getElementById('sel-locale').addEventListener('change', (e) => {
+        board.setAttribute('locale', e.target.value)
+      })
+      document.getElementById('sel-density').addEventListener('change', (e) => {
+        board.setAttribute('density', e.target.value)
+      })
+      document.getElementById('sel-accent').addEventListener('change', (e) => {
+        if (e.target.value) board.style.setProperty('--td-accent', e.target.value)
+        else board.style.removeProperty('--td-accent')
+      })
+    </script>
+  </body>
+</html>

@@ -3,6 +3,7 @@ __pycache__/
 .pytest_cache/
 node_modules/
 portal/dist/
+board/dist/
 .tmp/
 .DS_Store
 Thumbs.db

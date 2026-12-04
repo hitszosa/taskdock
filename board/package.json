@@ -1,0 +1,47 @@
+{
+  "name": "@taskdock/board",
+  "version": "0.3.0",
+  "description": "Zero-dependency Shadow DOM Web Component (<taskdock-board>) for embedding TaskDock community-data.json task boards into any website or docs portal.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/taskdock-board.js",
+  "module": "./dist/taskdock-board.js",
+  "types": "./dist/taskdock-board.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/taskdock-board.d.ts",
+      "import": "./dist/taskdock-board.js"
+    },
+    "./iife": "./dist/taskdock-board.iife.js"
+  },
+  "files": [
+    "dist/**",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "node ./build.mjs --typecheck",
+    "build": "node ./build.mjs",
+    "test": "node --test ./tests/board.test.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "web-component",
+    "custom-element",
+    "shadow-dom",
+    "taskdock",
+    "open-source",
+    "task-board",
+    "ai-agent"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kajimi16/taskdock.git",
+    "directory": "board"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "~5.8.3"
+  }
+}
