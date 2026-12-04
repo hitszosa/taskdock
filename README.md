@@ -22,29 +22,33 @@ TaskDock adds **zero servers** and **zero database hosting**—everything runs n
 
 ---
 
-## Quick Start (5 Minutes, Existing Repo)
+## Quick Start (60 Seconds, Existing Repo)
 
-### 1. Bootstrap configuration & thin workflows
+### 1. Bootstrap config, workflows & GitHub settings in one command
 Using Node.js (>= 18):
 ```sh
-npx github:kajimi16/taskdock init
+npx github:kajimi16/taskdock init --github --seed-starter
 ```
 Or using zero-dependency Python 3:
 ```sh
 curl -sSL https://raw.githubusercontent.com/kajimi16/taskdock/v0.1/scripts/init_taskdock.py -o init_taskdock.py
-python3 init_taskdock.py
+python3 init_taskdock.py --github --seed-starter
 ```
+
+> Tip: Add `--with-bug-triage` to also enable the optional bug-to-task triage workflow, or `--dry-run` to preview the exact `gh` commands before running them.
 
 This generates:
 - `taskdock.yml`
 - Thin caller workflows in `.github/workflows/taskdock-*.yml` referencing `kajimi16/taskdock/.github/workflows/reusable-*.yml@v0.1`
 - `.github/ISSUE_TEMPLATE/taskdock-task.yml`, `.github/pull_request_template.md`, `AGENTS.md`
+- Canonical GitHub labels (`status:*`, `good first issue`, `difficulty: advanced`, `track:*`, `bug`), GitHub Pages (`GitHub Actions` build type), and an optional starter 4-section `[Task]` issue via `gh`.
 
-### 2. Enable GitHub Pages (Actions)
-In your repository **Settings → Pages**, set **Source** to **GitHub Actions**.
-
-### 3. Label an Issue & Watch It Flow
-Create an issue using the TaskDock form (or add `status: available`), commit & push—your community task portal deploys automatically, and contributors can comment `/claim` or `/认领` right away.
+### 2. Commit, Push & Verify Health with `taskdock doctor`
+Commit and push the generated files, then run end-to-end diagnostics:
+```sh
+npx github:kajimi16/taskdock doctor
+```
+See [CLI Reference](./docs/cli-reference.md) for all flags (`--skip-remote`, `--json`, `list`, `prompt`, `claim`).
 
 ---
 
