@@ -730,6 +730,7 @@ async function runTests() {
     assert.ok(fs.existsSync(path.join(headlessNodeDir, '.github', 'workflows', 'taskdock-task-lint.yml')))
     assert.match(hlNodeOut, /GitHub Pages setup skipped \(mode: headless/)
     assert.ok(!hlNodeOut.includes('/pages -X POST'))
+    assert.match(hlNodeOut, /<taskdock-board src="https:\/\/raw\.githubusercontent\.com\/acme\/custom-site\/taskdock-data\/data\/community-data\.json"/)
 
     const hlCfgCheck = execFileSync(pythonExe, ['-B', configChecker, '--check', path.join(headlessNodeDir, 'taskdock.yml')], {
       cwd: rootDir,

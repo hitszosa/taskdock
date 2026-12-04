@@ -9,7 +9,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import readline from 'node:readline/promises'
 import process from 'node:process'
 
-const DEFAULT_REF = 'v0.2'
+const DEFAULT_REF = 'v0.3'
 const VALID_STATUSES = new Set(['available', 'claimed', 'blocked', 'done', 'all'])
 const VALID_LOCALES = new Set(['zh-CN', 'en'])
 const VALID_PROMPT_MODES = new Set(['pure', 'cli'])
@@ -17,7 +17,7 @@ const VALID_MODES = new Set(['full', 'headless'])
 const VALID_SNAPSHOT_OUTPUTS = new Set(['artifact', 'branch', 'both'])
 
 function printHelp() {
-  console.log(`TaskDock CLI v0.2.0
+  console.log(`TaskDock CLI v0.3.0
 
 Usage:
   taskdock init [options]
@@ -2485,6 +2485,12 @@ async function runInit(opts) {
   if (opts.headless) {
     console.log('  2. Trigger "TaskDock Headless Snapshot" (or wire reusable-snapshot.yml into your existing site CI).')
     console.log('  3. Run "taskdock doctor" to verify your headless governance & snapshot contract.')
+    if (snapshotOutput === 'branch' || snapshotOutput === 'both') {
+      const rawUrl = buildRawBranchDataUrl(repo, 'taskdock-data', 'data/community-data.json')
+      console.log('\nEmbed <taskdock-board> into any HTML / VitePress / Docusaurus / Astro page:')
+      console.log('  <script type="module" src="https://kajimi16.github.io/taskdock/embed/taskdock-board.js"></script>')
+      console.log(`  <taskdock-board src="${rawUrl}" locale="auto" theme="auto"></taskdock-board>`)
+    }
   } else if (githubResult?.applied) {
     console.log('  2. Push to trigger the "TaskDock Portal" workflow and publish your task board.')
     console.log('  3. Run "taskdock doctor" to verify end-to-end deployment health.')

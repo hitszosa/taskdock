@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-DEFAULT_REF = "v0.2"
+DEFAULT_REF = "v0.3"
 VALID_LOCALES = {"zh-CN", "en"}
 VALID_MODES = {"full", "headless"}
 VALID_SNAPSHOT_OUTPUTS = {"artifact", "branch", "both"}
@@ -1886,6 +1886,11 @@ def main(argv: list[str] | None = None) -> int:
             return rc
 
     print(f"\nTaskDock initialized ({'headless' if args.headless else 'full'} mode) in {target_dir}")
+    if args.headless and args.snapshot_output in ("branch", "both"):
+        raw_url = build_raw_branch_data_url(repo, "taskdock-data", "data/community-data.json")
+        print("\nEmbed <taskdock-board> into any HTML / VitePress / Docusaurus / Astro page:")
+        print('  <script type="module" src="https://kajimi16.github.io/taskdock/embed/taskdock-board.js"></script>')
+        print(f'  <taskdock-board src="{raw_url}" locale="auto" theme="auto"></taskdock-board>')
     return 0
 
 

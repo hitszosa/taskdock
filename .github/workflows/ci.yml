@@ -44,3 +44,8 @@ jobs:
         run: |
           npm ci
           npm run build
+
+      - name: Build and test <taskdock-board> Web Component
+        run: |
+          node board/build.mjs
+          node --test board/tests/board.test.mjs

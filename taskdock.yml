@@ -137,7 +137,7 @@ roadmap:
     description:
       zh-CN: "零检出 PR Guard（认领门禁/越界检测/验证证据/VOUCHED.td）、Agent-Ready Task Lint、Headless 快照工作流与 Schema v1"
       en: "Zero-checkout PR Guard (claim/scope/proof/VOUCHED.td), Agent-Ready Task Lint, Headless Snapshot workflow, and JSON Schema v1"
-    status: active
+    status: done
     tracks:
       - engine
       - portal
@@ -148,9 +148,9 @@ roadmap:
       zh-CN: "零依赖嵌入式 <taskdock-board> 组件"
       en: "Zero-Dependency <taskdock-board> Web Component"
     description:
-      zh-CN: "一行代码嵌入 VitePress / Docusaurus / Astro / 任意官网的 Shadow DOM 任务看板"
-      en: "One-line Shadow DOM custom element for embedding community-data.json into any docs site or homepage"
-    status: planned
+      zh-CN: "一行代码嵌入 VitePress / Docusaurus / Astro / 任意官网的 Shadow DOM 任务看板（~10 KB gzip，零 innerHTML）"
+      en: "One-line Shadow DOM custom element (~10 KB gzip, zero innerHTML) for embedding community-data.json into any docs site or homepage"
+    status: active
     tracks:
       - portal
       - cli

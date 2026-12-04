@@ -12,7 +12,7 @@ on:
         description: TaskDock release tag or branch to execute
         required: false
         type: string
-        default: v0.2
+        default: v0.3
       deploy:
         description: Whether to deploy built portal to GitHub Pages (false for PR checks)
         required: false
@@ -146,6 +146,11 @@ jobs:
         run: |
           npm ci
           npm run build
+
+      - name: Build embeddable <taskdock-board> bundle
+        if: ${{ hashFiles('taskdock-core/board/build.mjs') != '' }}
+        run: |
+          node taskdock-core/board/build.mjs --copy-to taskdock-core/portal/dist/embed
 
       - uses: actions/upload-pages-artifact@v3
         with:
