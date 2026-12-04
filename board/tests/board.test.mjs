@@ -280,8 +280,9 @@ test('URL and hex color sanitization strictly reject unsafe protocols and CSS in
   assert.equal(mod.safeHexColor('expression(alert(1))'), '#2563EB')
 })
 
-test('buildAgentPrompt matches CLI prompt output character-for-character (zh-CN & en)', () => {
+test('buildAgentPrompt matches CLI prompt output character-for-character (zh-CN & en, single & multi-line verifyCmd)', () => {
   const snap = sampleSnapshot()
+  snap.tasks[0].verifyCmd = 'node cli/test_cli.mjs\npython3 -B engine/pii_guard.py --staged'
   const task = snap.tasks[0]
   const tmpFixture = path.join(boardDir, 'dist', '_tmp_parity_fixture.json')
   fs.writeFileSync(tmpFixture, JSON.stringify(snap), 'utf8')
@@ -305,6 +306,7 @@ test('buildAgentPrompt matches CLI prompt output character-for-character (zh-CN 
         ).trimEnd()
         const boardOut = mod.buildAgentPrompt(task, snap.agent, locale, mode, '/claim')
         assert.equal(boardOut, cliOut, `Prompt mismatch for locale=${locale} mode=${mode}`)
+        assert.ok(boardOut.includes('   node cli/test_cli.mjs\n   python3 -B engine/pii_guard.py --staged'))
       }
     }
   } finally {

@@ -29,7 +29,11 @@ export function buildAgentPrompt(
         ? '   - [ ] 完成任务目标并补充对应测试'
         : '   - [ ] Implement the goal and add matching unit tests'
 
-  const verify = (task.verifyCmd || agent?.defaultVerifyCmd || '').trim() || '# Run project test suite'
+  const verifyRaw = (task.verifyCmd || agent?.defaultVerifyCmd || '').trim() || '# Run project test suite'
+  const verify = verifyRaw
+    .split(/\r?\n/)
+    .map((line) => `   ${line}`)
+    .join('\n')
   const prTemplate = agent?.prTemplate || '.github/pull_request_template.md'
   const isBug = task.kind === 'bug'
 
@@ -41,7 +45,7 @@ export function buildAgentPrompt(
       `1. 先阅读仓库根目录规范文档（${guides}），遵守架构边界与隐私脱敏红线。`,
       `2. 推荐入口文件（请严格围绕以下范围修改，避免顺手改动无关文件、CI 工作流或 lockfile）：\n${entries}`,
       `3. 验收标准：\n${checklist}`,
-      `4. 本地验证命令（修改完成后必须真实运行）：\n   ${verify}`,
+      `4. 本地验证命令（修改完成后必须真实运行）：\n${verify}`,
       `5. 完成后按 ${prTemplate} 填写中文说明，在 PR 正文写上 Closes #${task.number}，并粘贴上述本地验证命令的真实输出（勿留占位符）。`,
     ]
     if (mode === 'cli') {
@@ -59,7 +63,7 @@ export function buildAgentPrompt(
     `1. Read repository guidelines (${guides}) first and respect module boundaries & privacy rules.`,
     `2. Recommended entry files (keep edits strictly scoped here; avoid touching unrelated files, CI workflows, or lockfiles):\n${entries}`,
     `3. Acceptance checklist:\n${checklist}`,
-    `4. Local verification command (run after your final edit):\n   ${verify}`,
+    `4. Local verification command (run after your final edit):\n${verify}`,
     `5. Fill in ${prTemplate}, include "Closes #${task.number}", and paste real local verification output (no placeholders) in your PR description.`,
   ]
   if (mode === 'cli') {

@@ -475,7 +475,7 @@ async function runTests() {
     })
     assert.match(triageCheckOut, /TriageApp/)
 
-    // 8. Test `init --github --dry-run` + `--seed-starter` / `--seed-task` + missing `gh` fallback
+    // 8. Test `init --github --dry-run` (fully side-effect free: zero local files, zero remote gh) + `--seed-starter` / `--seed-task` + missing `gh` fallback
     const bootOutDir = path.join(tmpBase, 'boot-repo')
     const bootDryOut = runCli([
       'init',
@@ -490,6 +490,8 @@ async function runTests() {
       '--dry-run',
       '--yes',
     ])
+    assert.ok(!fs.existsSync(bootOutDir), 'init --dry-run must NOT create target dir or write local files')
+    assert.match(bootDryOut, /\[dry-run\] would write taskdock\.yml/)
     assert.match(bootDryOut, /\[dry-run\] GitHub bootstrap commands for acme\/boot-app/)
     for (const label of [
       'status: available',
@@ -509,6 +511,7 @@ async function runTests() {
     assert.match(bootDryOut, /gh issue create --repo acme\/boot-app/)
     assert.match(bootDryOut, /### Goal, ### Entry Files, ### Checklist, ### Verify Command/)
     assert.match(bootDryOut, /No remote GitHub API calls were executed/)
+    assert.match(bootDryOut, /No local files were written/)
 
     // Alias `--seed-task`
     const bootAliasOut = runCli([
@@ -666,11 +669,34 @@ async function runTests() {
       ],
       { encoding: 'utf8' },
     )
-    assert.ok(fs.existsSync(path.join(pyTriageDir, '.github', 'workflows', 'taskdock-bug-triage.yml')))
+    assert.ok(!fs.existsSync(pyTriageDir), 'Python init --dry-run must NOT write local files')
+    assert.match(pyBootOut, /\[dry-run\] would write taskdock\.yml/)
     assert.match(pyBootOut, /\[dry-run\] GitHub bootstrap commands for acme\/py-boot/)
     assert.match(pyBootOut, /gh label create "status: available" --repo acme\/py-boot/)
     assert.match(pyBootOut, /gh api repos\/acme\/py-boot\/pages -X POST -f build_type=workflow/)
     assert.match(pyBootOut, /gh issue create --repo acme\/py-boot/)
+    assert.match(pyBootOut, /No local files were written/)
+
+    // Now actually write files without --dry-run
+    execFileSync(
+      pythonExe,
+      [
+        '-B',
+        pyInit,
+        '--repo',
+        'acme/py-boot',
+        '--name',
+        'PyBoot',
+        '--locale',
+        'en',
+        '--with-bug-triage',
+        '--dir',
+        pyTriageDir,
+        '--yes',
+      ],
+      { encoding: 'utf8' },
+    )
+    assert.ok(fs.existsSync(path.join(pyTriageDir, '.github', 'workflows', 'taskdock-bug-triage.yml')))
 
     const pyTriageCheck = execFileSync(pythonExe, ['-B', configChecker, '--check', path.join(pyTriageDir, 'taskdock.yml')], {
       cwd: rootDir,
@@ -707,7 +733,7 @@ async function runTests() {
 
     // 12. Headless Mode + Anti-Slop CLI flags (Node & Python fallback parity)
     const headlessNodeDir = path.join(tmpBase, 'headless-node')
-    const hlNodeOut = runCli([
+    const hlNodeDryOut = runCli([
       'init',
       '--repo',
       'acme/custom-site',
@@ -724,12 +750,29 @@ async function runTests() {
       headlessNodeDir,
       '--yes',
     ])
+    assert.ok(!fs.existsSync(headlessNodeDir), 'Headless --dry-run must NOT write local files')
+    assert.match(hlNodeDryOut, /GitHub Pages setup skipped \(mode: headless/)
+    assert.ok(!hlNodeDryOut.includes('/pages -X POST'))
+
+    const hlNodeOut = runCli([
+      'init',
+      '--repo',
+      'acme/custom-site',
+      '--name',
+      'CustomSite',
+      '--headless',
+      '--snapshot-output',
+      'branch',
+      '--with-pr-guard',
+      '--with-task-lint',
+      '--dir',
+      headlessNodeDir,
+      '--yes',
+    ])
     assert.ok(fs.existsSync(path.join(headlessNodeDir, '.github', 'workflows', 'taskdock-snapshot.yml')))
     assert.ok(!fs.existsSync(path.join(headlessNodeDir, '.github', 'workflows', 'taskdock-portal.yml')))
     assert.ok(fs.existsSync(path.join(headlessNodeDir, '.github', 'workflows', 'taskdock-pr-guard.yml')))
     assert.ok(fs.existsSync(path.join(headlessNodeDir, '.github', 'workflows', 'taskdock-task-lint.yml')))
-    assert.match(hlNodeOut, /GitHub Pages setup skipped \(mode: headless/)
-    assert.ok(!hlNodeOut.includes('/pages -X POST'))
     assert.match(hlNodeOut, /<taskdock-board src="https:\/\/raw\.githubusercontent\.com\/acme\/custom-site\/taskdock-data\/data\/community-data\.json"/)
 
     const hlCfgCheck = execFileSync(pythonExe, ['-B', configChecker, '--check', path.join(headlessNodeDir, 'taskdock.yml')], {
@@ -757,7 +800,7 @@ async function runTests() {
 
     // Python fallback headless parity
     const headlessPyDir = path.join(tmpBase, 'headless-py')
-    const hlPyOut = execFileSync(
+    const hlPyDryOut = execFileSync(
       pythonExe,
       [
         '-B',
@@ -777,11 +820,32 @@ async function runTests() {
       ],
       { encoding: 'utf8' },
     )
+    assert.ok(!fs.existsSync(headlessPyDir), 'Python headless --dry-run must NOT write local files')
+    assert.match(hlPyDryOut, /GitHub Pages setup skipped \(mode: headless/)
+
+    const hlPyOut = execFileSync(
+      pythonExe,
+      [
+        '-B',
+        pyInit,
+        '--repo',
+        'acme/py-headless',
+        '--headless',
+        '--snapshot-output',
+        'both',
+        '--with-pr-guard',
+        '--with-task-lint',
+        '--dir',
+        headlessPyDir,
+        '--yes',
+      ],
+      { encoding: 'utf8' },
+    )
     assert.ok(fs.existsSync(path.join(headlessPyDir, '.github', 'workflows', 'taskdock-snapshot.yml')))
     assert.ok(!fs.existsSync(path.join(headlessPyDir, '.github', 'workflows', 'taskdock-portal.yml')))
     assert.ok(fs.existsSync(path.join(headlessPyDir, '.github', 'workflows', 'taskdock-pr-guard.yml')))
     assert.ok(fs.existsSync(path.join(headlessPyDir, '.github', 'workflows', 'taskdock-task-lint.yml')))
-    assert.match(hlPyOut, /GitHub Pages setup skipped \(mode: headless/)
+    assert.match(hlPyOut, /<taskdock-board src="https:\/\/raw\.githubusercontent\.com\/acme\/py-headless\/taskdock-data\/data\/community-data\.json"/)
     const hlDocPy = JSON.parse(
       execFileSync(pythonExe, ['-B', pyInit, 'doctor', '--dir', headlessPyDir, '--skip-remote', '--json'], {
         encoding: 'utf8',
@@ -858,8 +922,162 @@ async function runTests() {
     assert.equal(legacyPyDoc.checks.find((c) => c.id === 'templates.issue')?.status, 'PASS')
     assert.equal(legacyPyDoc.checks.find((c) => c.id === 'snapshot.local')?.status, 'WARN')
 
+    // 14. Field feedback regressions: multi-line verifyCmd alignment, track-synced Issue Form dropdown, and `taskdock seed --file`
+    const multilineSnap = buildFixtureSnapshot()
+    multilineSnap.tasks[0].verifyCmd = 'npm run lint\nnpm test\npython3 -B engine/pii_guard.py --staged'
+    const multilinePath = path.join(tmpBase, 'multiline-data.json')
+    fs.writeFileSync(multilinePath, JSON.stringify(multilineSnap, null, 2), 'utf8')
+    const multiPromptEn = runCli(['prompt', '2', '--source', multilinePath, '--locale', 'en'])
+    assert.ok(
+      multiPromptEn.includes(
+        '4. Local verification command (run after your final edit):\n   npm run lint\n   npm test\n   python3 -B engine/pii_guard.py --staged\n',
+      ),
+      `Multi-line verifyCmd lines must all be indented uniformly, got:\n${multiPromptEn}`,
+    )
+
+    // Track-synced Issue Form dropdown + `--sync-templates` (Node & Python)
+    const syncDir = path.join(tmpBase, 'sync-tracks-repo')
+    runCli(['init', '--repo', 'acme/sync-app', '--dir', syncDir, '--yes'])
+    fs.writeFileSync(path.join(syncDir, 'AGENTS.md'), '# Custom Agents Kept Intact\n', 'utf8')
+    const customTracksYml = fs
+      .readFileSync(path.join(syncDir, 'taskdock.yml'), 'utf8')
+      .replace(
+        /tracks:[\s\S]*?roadmap:/,
+        [
+          'tracks:',
+          '  - key: runtime',
+          '    label: Runtime',
+          '    labels:',
+          '      - "track: runtime"',
+          '  - key: sdk',
+          '    label: SDK',
+          '    labels:',
+          '      - "track: sdk"',
+          '  - key: docs',
+          '    label: Docs',
+          '    labels:',
+          '      - "track: docs"',
+          '',
+          'roadmap:',
+        ].join('\n'),
+      )
+    fs.writeFileSync(path.join(syncDir, 'taskdock.yml'), customTracksYml, 'utf8')
+
+    const hintOut = runCli(['init', '--dir', syncDir, '--yes'])
+    assert.match(hintOut, /\[hint\].*--sync-templates/)
+
+    const syncNodeOut = runCli(['init', '--dir', syncDir, '--sync-templates', '--yes'])
+    assert.match(syncNodeOut, /\[sync\]\s+\.github\/ISSUE_TEMPLATE\/taskdock-task\.yml/)
+    const syncedTpl = fs.readFileSync(path.join(syncDir, '.github', 'ISSUE_TEMPLATE', 'taskdock-task.yml'), 'utf8')
+    assert.match(syncedTpl, /type:\s*dropdown/)
+    assert.match(syncedTpl, /"track: runtime"/)
+    assert.match(syncedTpl, /"track: sdk"/)
+    assert.match(syncedTpl, /"track: docs"/)
+    assert.equal(fs.readFileSync(path.join(syncDir, 'AGENTS.md'), 'utf8'), '# Custom Agents Kept Intact\n')
+
+    // Python `--sync-templates` parity
+    fs.writeFileSync(path.join(syncDir, '.github', 'ISSUE_TEMPLATE', 'taskdock-task.yml'), 'name: stale\n', 'utf8')
+    const syncPyOut = execFileSync(pythonExe, ['-B', pyInit, '--dir', syncDir, '--sync-templates', '--yes'], {
+      encoding: 'utf8',
+    })
+    assert.match(syncPyOut, /\[sync\]\s+\.github\/ISSUE_TEMPLATE\/taskdock-task\.yml/)
+    const syncedPyTpl = fs.readFileSync(path.join(syncDir, '.github', 'ISSUE_TEMPLATE', 'taskdock-task.yml'), 'utf8')
+    assert.match(syncedPyTpl, /type:\s*dropdown/)
+    assert.match(syncedPyTpl, /"track: runtime"/)
+
+    // `taskdock seed --file` with JSON and Markdown batch files
+    const seedJsonPath = path.join(tmpBase, 'tasks.json')
+    fs.writeFileSync(
+      seedJsonPath,
+      JSON.stringify(
+        [
+          {
+            title: 'Implement runtime pooling',
+            track: 'runtime',
+            difficulty: 'good-first',
+            milestone: 'v0.4',
+            goal: 'Pool worker instances to reduce cold starts.',
+            entries: ['src/runtime/pool.ts'],
+            checklist: ['Add unit tests'],
+            verifyCmd: 'npm test',
+          },
+          {
+            title: '[Task] Document SDK quickstart',
+            track: 'docs',
+            goal: 'Write a 5-minute SDK quickstart guide.',
+            entries: ['docs/quickstart.md (new)'],
+            checklist: ['Include working code sample'],
+            verifyCmd: 'npm run docs:check',
+          },
+        ],
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    const seedJsonDry = runCli(['seed', '--file', seedJsonPath, '--dir', syncDir, '--dry-run'])
+    assert.match(seedJsonDry, /Validated 2 task\(s\).*for acme\/sync-app/)
+    assert.match(seedJsonDry, /\[Task\] Implement runtime pooling/)
+    assert.match(seedJsonDry, /--label "status: available" --label "track: runtime" --label "good first issue" --milestone "v0\.4"/)
+    assert.match(seedJsonDry, /--label "status: available" --label "track: docs"/)
+
+    const seedMdPath = path.join(tmpBase, 'tasks.md')
+    fs.writeFileSync(
+      seedMdPath,
+      [
+        '# [Task] First batch task',
+        'track: sdk',
+        'difficulty: advanced',
+        '',
+        '### Goal',
+        'Add typed client.',
+        '',
+        '### Entry Files',
+        '- `src/sdk/client.ts`',
+        '',
+        '### Checklist',
+        '- [ ] Export client',
+        '',
+        '### Verify Command',
+        '```sh',
+        'npm test',
+        '```',
+        '---',
+        '# [Task] Second batch task',
+        'track: docs',
+        '',
+        '### Goal',
+        'Add API reference.',
+        '',
+        '### Entry Files',
+        '- `docs/api.md`',
+        '',
+        '### Checklist',
+        '- [ ] Cover all methods',
+        '',
+        '### Verify Command',
+        '```sh',
+        'npm run docs:check',
+        '```',
+      ].join('\n'),
+      'utf8',
+    )
+    const seedMdNoGh = runCliRaw(['seed', '--file', seedMdPath, '--dir', syncDir], {
+      env: { ...process.env, PATH: '', Path: '' },
+    })
+    assert.equal(seedMdNoGh.status, 0, `seed without gh should print fallback commands, stderr: ${seedMdNoGh.stderr}`)
+    assert.match(seedMdNoGh.stdout, /gh issue create --repo acme\/sync-app --title "\[Task\] First batch task"/)
+    assert.match(seedMdNoGh.stdout, /--label "track: sdk" --label "difficulty: advanced"/)
+
+    // Invalid seed file missing verifyCmd fails fast before any remote call
+    const badSeedPath = path.join(tmpBase, 'bad-tasks.json')
+    fs.writeFileSync(badSeedPath, JSON.stringify([{ title: 'Broken', goal: 'x', entries: ['a'], checklist: ['b'] }]), 'utf8')
+    const badSeedRes = runCliRaw(['seed', '--file', badSeedPath, '--dir', syncDir, '--dry-run'])
+    assert.notEqual(badSeedRes.status, 0)
+    assert.match(badSeedRes.stderr, /missing non-empty "verifyCmd"/)
+
     console.log(
-      'cli_test: OK (init[full/headless/bug-triage/pr-guard/task-lint/github/seed] + doctor[legacy] + python fallback + list + prompt + claim)',
+      'cli_test: OK (init[full/headless/dry-run/sync-templates/bug-triage/pr-guard/task-lint/github/seed] + doctor[legacy] + python fallback + list + prompt[multiline] + claim + seed)',
     )
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true })

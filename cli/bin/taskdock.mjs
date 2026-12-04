@@ -17,7 +17,7 @@ const VALID_MODES = new Set(['full', 'headless'])
 const VALID_SNAPSHOT_OUTPUTS = new Set(['artifact', 'branch', 'both'])
 
 function printHelp() {
-  console.log(`TaskDock CLI v0.3.0
+  console.log(`TaskDock CLI v0.3.1
 
 Usage:
   taskdock init [options]
@@ -25,13 +25,15 @@ Usage:
   taskdock list [options]
   taskdock prompt <issue-number> [options]
   taskdock claim <issue-number> [options]
+  taskdock seed --file <path> [options]
 
 Commands:
   init      Bootstrap taskdock.yml, reusable workflows, templates, AGENTS.md, and GitHub settings
-  doctor    Validate TaskDock config, workflows, templates, git remote, GitHub setup, and snapshot
+  doctor    Validate TaskDock config, workflows, templates, AGENTS.md, git remote, GitHub setup, and snapshot
   list      Fetch community-data.json and list filtered tasks
   prompt    Generate an AI Agent Task Pack for a specific issue
   claim     Post a claim command to a GitHub issue via gh (or print fallback command)
+  seed      Bulk-create structured 4-section [Task] issues from a JSON or Markdown file via gh
 
 Init Options:
   --repo <owner/repo>          GitHub repository slug (auto-detected from git remote if omitted)
@@ -45,9 +47,10 @@ Init Options:
   --with-bug-triage            Also scaffold taskdock-bug-triage.yml and enable governance.bugTriage
   --with-pr-guard              Also scaffold taskdock-pr-guard.yml and enable governance.prGuard (warn mode)
   --with-task-lint             Also scaffold taskdock-task-lint.yml and enable governance.taskLint (warn mode)
+  --sync-templates             Refresh the Issue Form template dropdown from tracks in taskdock.yml
   --github                     Bootstrap GitHub labels (and Pages in full mode) via gh CLI
   --seed-starter               Create a first structured 4-section [Task] issue via gh (alias: --seed-task)
-  --dry-run                    Preview GitHub bootstrap commands without executing gh
+  --dry-run                    Preview planned local file writes and GitHub commands without mutating disk or remote
   -y, --yes                    Skip interactive prompts and use defaults
   -f, --force                  Overwrite existing files
 
@@ -81,6 +84,13 @@ Claim Options:
   --dry-run             Print the exact gh command and issue URL without posting
   --dir <path>          Repository directory for auto-resolving local data/config (default: .)
 
+Seed Options:
+  --file <path>         Path to a JSON or Markdown batch task file (required)
+  --repo <owner/repo>   Target repository slug (auto-resolved from taskdock.yml/git if omitted)
+  --delay <ms>          Throttle delay in milliseconds between issue creations (default: 1500)
+  --dry-run             Validate tasks and preview gh commands without creating issues
+  --dir <path>          Repository directory for auto-resolving taskdock.yml/git (default: .)
+
 General Options:
   -h, --help            Show this help message
 `)
@@ -99,6 +109,8 @@ const VALUE_OPTIONS = new Map([
   ['--mode', 'mode'],
   ['--cmd', 'cmd'],
   ['--snapshot-output', 'snapshotOutput'],
+  ['--file', 'file'],
+  ['--delay', 'delay'],
 ])
 
 function parseArgs(argv) {
@@ -118,12 +130,15 @@ function parseArgs(argv) {
     mode: 'pure',
     cmd: '',
     snapshotOutput: 'artifact',
+    file: '',
+    delay: '1500',
     yes: false,
     force: false,
     headless: false,
     withBugTriage: false,
     withPrGuard: false,
     withTaskLint: false,
+    syncTemplates: false,
     github: false,
     seedStarter: false,
     skipRemote: false,
@@ -155,6 +170,8 @@ function parseArgs(argv) {
       opts.withPrGuard = true
     } else if (token === '--with-task-lint') {
       opts.withTaskLint = true
+    } else if (token === '--sync-templates' || token === '--sync-template') {
+      opts.syncTemplates = true
     } else if (token === '--github') {
       opts.github = true
     } else if (token === '--seed-starter' || token === '--seed-task') {
@@ -602,7 +619,11 @@ function buildAgentPrompt(task, agent, locale, mode = 'pure', claimCmd = '/claim
         ? '   - [ ] 完成任务目标并补充对应测试'
         : '   - [ ] Implement the goal and add matching unit tests'
 
-  const verify = (task.verifyCmd || agent?.defaultVerifyCmd || '').trim() || '# Run project test suite'
+  const verifyRaw = (task.verifyCmd || agent?.defaultVerifyCmd || '').trim() || '# Run project test suite'
+  const verify = verifyRaw
+    .split(/\r?\n/)
+    .map((line) => `   ${line}`)
+    .join('\n')
   const prTemplate = agent?.prTemplate || '.github/pull_request_template.md'
   const isBug = task.kind === 'bug'
 
@@ -614,7 +635,7 @@ function buildAgentPrompt(task, agent, locale, mode = 'pure', claimCmd = '/claim
       `1. 先阅读仓库根目录规范文档（${guides}），遵守架构边界与隐私脱敏红线。`,
       `2. 推荐入口文件（请严格围绕以下范围修改，避免顺手改动无关文件、CI 工作流或 lockfile）：\n${entries}`,
       `3. 验收标准：\n${checklist}`,
-      `4. 本地验证命令（修改完成后必须真实运行）：\n   ${verify}`,
+      `4. 本地验证命令（修改完成后必须真实运行）：\n${verify}`,
       `5. 完成后按 ${prTemplate} 填写中文说明，在 PR 正文写上 Closes #${task.number}，并粘贴上述本地验证命令的真实输出（勿留占位符）。`,
     ]
     if (mode === 'cli') {
@@ -632,7 +653,7 @@ function buildAgentPrompt(task, agent, locale, mode = 'pure', claimCmd = '/claim
     `1. Read repository guidelines (${guides}) first and respect module boundaries & privacy rules.`,
     `2. Recommended entry files (keep edits strictly scoped here; avoid touching unrelated files, CI workflows, or lockfiles):\n${entries}`,
     `3. Acceptance checklist:\n${checklist}`,
-    `4. Local verification command (run after your final edit):\n   ${verify}`,
+    `4. Local verification command (run after your final edit):\n${verify}`,
     `5. Fill in ${prTemplate}, include "Closes #${task.number}", and paste real local verification output (no placeholders) in your PR description.`,
   ]
   if (mode === 'cli') {
@@ -880,6 +901,303 @@ async function runClaim(opts) {
   } else {
     console.log(`Issue URL: ${issueUrl}`)
   }
+}
+
+function parseSeedMarkdown(text) {
+  const blocks = String(text || '')
+    .split(/\r?\n---+\r?\n/)
+    .map((b) => b.trim())
+    .filter(Boolean)
+  const tasks = []
+  for (const block of blocks) {
+    const lines = block.split(/\r?\n/)
+    let title = ''
+    let track = ''
+    let difficulty = ''
+    let milestone = ''
+    let labels = []
+    let bodyStartIdx = 0
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i].trim()
+      if (!line) continue
+      if (!title && /^#\s+(.+)$/.test(line)) {
+        title = line.replace(/^#\s+/, '').trim()
+        bodyStartIdx = i + 1
+        continue
+      }
+      if (/^#{2,4}\s+/.test(line)) {
+        bodyStartIdx = i
+        break
+      }
+      const meta = line.match(/^(labels|track|difficulty|milestone)\s*:\s*(.+)$/i)
+      if (meta) {
+        const k = meta[1].toLowerCase()
+        const v = meta[2].trim()
+        if (k === 'labels') {
+          labels = v
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        } else if (k === 'track') {
+          track = v
+        } else if (k === 'difficulty') {
+          difficulty = v
+        } else if (k === 'milestone') {
+          milestone = v
+        }
+        bodyStartIdx = i + 1
+        continue
+      }
+      bodyStartIdx = i
+      break
+    }
+
+    const body = lines.slice(bodyStartIdx).join('\n').trim()
+    tasks.push({ title, track, difficulty, milestone, labels, rawBody: body })
+  }
+  return tasks
+}
+
+function renderSeedTaskBody(task) {
+  if (task.rawBody) return task.rawBody
+  const entries = (Array.isArray(task.entries) ? task.entries : [])
+    .map((e) => {
+      const s = String(e).trim()
+      if (!s) return ''
+      return s.startsWith('- ') ? s : `- \`${s}\``
+    })
+    .filter(Boolean)
+    .join('\n')
+  const checklist = (Array.isArray(task.checklist) ? task.checklist : [])
+    .map((c) => {
+      const s = String(c).trim()
+      if (!s) return ''
+      return /^- \[[ xX]\] /.test(s) ? s : `- [ ] ${s}`
+    })
+    .filter(Boolean)
+    .join('\n')
+  const verifyCmd = String(task.verifyCmd || '').trim()
+  return [
+    '### Goal',
+    String(task.goal || '').trim(),
+    '',
+    '### Entry Files',
+    entries,
+    '',
+    '### Checklist',
+    checklist,
+    '',
+    '### Verify Command',
+    '```sh',
+    verifyCmd,
+    '```',
+    '',
+  ].join('\n')
+}
+
+function validateSeedTask(task, idx) {
+  const errors = []
+  const title = String(task.title || '').trim()
+  if (!title) errors.push('missing non-empty "title"')
+  if (task.rawBody) {
+    const body = task.rawBody
+    if (!/^#{1,4}\s+.*(goal|目标|背景)/im.test(body)) errors.push('missing ### Goal section')
+    if (!/^#{1,4}\s+.*(entry files|入口文件|推荐入口)/im.test(body)) errors.push('missing ### Entry Files section')
+    if (!/^#{1,4}\s+.*(checklist|验收)/im.test(body)) errors.push('missing ### Checklist section')
+    if (!/^#{1,4}\s+.*(verify|验证命令|测试命令)/im.test(body)) errors.push('missing ### Verify Command section')
+  } else {
+    if (!String(task.goal || '').trim()) errors.push('missing non-empty "goal"')
+    if (!Array.isArray(task.entries) || task.entries.filter((x) => String(x).trim()).length === 0) {
+      errors.push('missing non-empty "entries" array')
+    }
+    if (!Array.isArray(task.checklist) || task.checklist.filter((x) => String(x).trim()).length === 0) {
+      errors.push('missing non-empty "checklist" array')
+    }
+    if (!String(task.verifyCmd || '').trim()) errors.push('missing non-empty "verifyCmd"')
+  }
+  if (errors.length > 0) {
+    throw new Error(`Invalid task at index ${idx} (${title || 'untitled'}): ${errors.join('; ')}`)
+  }
+}
+
+function resolveSeedLabels(task, cfg) {
+  const availLabel = cfg?.labels?.available?.[0] || 'status: available'
+  const goodFirstLabel = cfg?.labels?.goodFirst?.[0] || 'good first issue'
+  const advancedLabel = cfg?.labels?.advanced?.[0] || 'difficulty: advanced'
+  const labels = [availLabel]
+
+  if (task.track) {
+    const trackKey = String(task.track).trim().toLowerCase()
+    const matched = (cfg?.tracks || []).find((tr) => String(tr.key || '').toLowerCase() === trackKey)
+    if (matched && Array.isArray(matched.labels) && matched.labels[0]) {
+      labels.push(matched.labels[0])
+    } else if (trackKey.includes(':')) {
+      labels.push(String(task.track).trim())
+    } else {
+      labels.push(`track: ${String(task.track).trim()}`)
+    }
+  }
+
+  const diff = String(task.difficulty || '').trim().toLowerCase()
+  if (diff === 'good-first' || diff === 'good first issue') {
+    labels.push(goodFirstLabel)
+  } else if (diff === 'advanced') {
+    labels.push(advancedLabel)
+  }
+
+  if (Array.isArray(task.labels)) {
+    for (const lb of task.labels) {
+      const clean = String(lb || '').trim()
+      if (clean) labels.push(clean)
+    }
+  }
+
+  const seen = new Set()
+  const deduped = []
+  for (const lb of labels) {
+    const norm = lb.toLowerCase()
+    if (!seen.has(norm)) {
+      seen.add(norm)
+      deduped.push(lb)
+    }
+  }
+  return deduped
+}
+
+async function runSeed(opts) {
+  const filePath = opts.file || opts.positionals[0]
+  if (!filePath) {
+    throw new Error('Missing --file <path>. Usage: taskdock seed --file <tasks.json|tasks.md> [options]')
+  }
+  const absFile = path.resolve(filePath)
+  if (!fs.existsSync(absFile)) {
+    throw new Error(`Seed file not found: ${absFile}`)
+  }
+
+  const delayMs = Number.parseInt(String(opts.delay ?? '1500'), 10)
+  if (!Number.isFinite(delayMs) || delayMs < 0) {
+    throw new Error(`Invalid --delay "${opts.delay}", expected a non-negative integer (milliseconds)`)
+  }
+
+  const baseDir = path.resolve(opts.dir)
+  const cfg = fs.existsSync(baseDir) ? readTaskdockConfig(baseDir) : null
+  const repo = opts.repo || cfg?.primaryRepo || (fs.existsSync(baseDir) ? detectGitHubRepo(baseDir) : '')
+  if (!repo || !/^[^/\s]+\/[^/\s]+$/.test(repo)) {
+    throw new Error('Cannot determine repository slug ("owner/repo"). Pass --repo <owner/repo> or run inside a TaskDock repo.')
+  }
+
+  const rawText = fs.readFileSync(absFile, 'utf8')
+  let rawTasks
+  if (/\.json$/i.test(absFile)) {
+    let parsed
+    try {
+      parsed = JSON.parse(rawText)
+    } catch (err) {
+      throw new Error(`Invalid JSON in ${absFile}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    rawTasks = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.tasks) ? parsed.tasks : null
+    if (!rawTasks) {
+      throw new Error(`Expected a JSON array or {"tasks": [...]} in ${absFile}`)
+    }
+  } else {
+    rawTasks = parseSeedMarkdown(rawText)
+  }
+
+  if (rawTasks.length === 0) {
+    throw new Error(`No tasks found in ${absFile}`)
+  }
+
+  const prepared = rawTasks.map((rawTask, idx) => {
+    validateSeedTask(rawTask, idx)
+    const rawTitle = String(rawTask.title).trim()
+    const title = /^\[(task|bug)\]/i.test(rawTitle) ? rawTitle : `[Task] ${rawTitle}`
+    const labels = resolveSeedLabels(rawTask, cfg)
+    const milestone = String(rawTask.milestone || '').trim()
+    const body = renderSeedTaskBody(rawTask)
+    return { title, labels, milestone, body }
+  })
+
+  const formatCmd = (item) => {
+    const labelFlags = item.labels.map((l) => `--label ${shellQuote(l)}`).join(' ')
+    const msFlag = item.milestone ? ` --milestone ${shellQuote(item.milestone)}` : ''
+    return `gh issue create --repo ${repo} --title ${shellQuote(item.title)} ${labelFlags}${msFlag} --body-file -`
+  }
+
+  if (opts.dryRun) {
+    console.log(`[dry-run] Validated ${prepared.length} task(s) from ${absFile} for ${repo} (delay=${delayMs}ms):`)
+    for (let i = 0; i < prepared.length; i += 1) {
+      const item = prepared[i]
+      console.log(`\n  #${i + 1} ${item.title}`)
+      console.log(`      Labels: ${item.labels.join(', ')}${item.milestone ? ` | Milestone: ${item.milestone}` : ''}`)
+      console.log(`      Cmd:    ${formatCmd(item)}`)
+    }
+    console.log('\n[dry-run] No remote GitHub API calls were executed.')
+    return
+  }
+
+  if (!isGhAvailable()) {
+    console.log('GitHub CLI (gh) is not installed or not in PATH. Validated tasks & fallback commands:')
+    for (let i = 0; i < prepared.length; i += 1) {
+      console.log(`  # ${i + 1}. ${prepared[i].title}`)
+      console.log(`  ${formatCmd(prepared[i])}`)
+    }
+    return
+  }
+
+  const authRes = spawnSync('gh', ['auth', 'status'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  if (authRes.error || authRes.status !== 0) {
+    throw new Error('GitHub CLI (gh) is not authenticated. Run "gh auth login" and retry.')
+  }
+
+  const existingByTitle = new Map()
+  const listRes = spawnSync(
+    'gh',
+    ['issue', 'list', '--repo', repo, '--state', 'all', '--limit', '200', '--json', 'number,title'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+  if (!listRes.error && listRes.status === 0) {
+    try {
+      const existing = JSON.parse(listRes.stdout || '[]')
+      if (Array.isArray(existing)) {
+        for (const iss of existing) {
+          existingByTitle.set(String(iss.title || '').trim().toLowerCase(), iss.number)
+        }
+      }
+    } catch {
+      // ignore parse failure
+    }
+  }
+
+  let created = 0
+  let skipped = 0
+  for (let i = 0; i < prepared.length; i += 1) {
+    const item = prepared[i]
+    const dupNum = existingByTitle.get(item.title.toLowerCase())
+    if (dupNum) {
+      console.log(`[skip]  Already exists (#${dupNum}: ${item.title})`)
+      skipped += 1
+      continue
+    }
+
+    const args = ['issue', 'create', '--repo', repo, '--title', item.title]
+    for (const lb of item.labels) args.push('--label', lb)
+    if (item.milestone) args.push('--milestone', item.milestone)
+    args.push('--body', item.body)
+
+    const createRes = spawnSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    if (createRes.error || createRes.status !== 0) {
+      const errText = (createRes.stderr || createRes.error?.message || `exit ${createRes.status}`).trim()
+      throw new Error(`Failed creating "${item.title}": ${errText}`)
+    }
+    created += 1
+    console.log(`[seed]  (${created}/${prepared.length}) ${(createRes.stdout || '').trim() || item.title}`)
+    if (delayMs > 0 && i < prepared.length - 1) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs))
+    }
+  }
+
+  console.log(`\nSeed complete on ${repo}: ${created} created, ${skipped} skipped (already existed).`)
 }
 
 const BASE_WORKFLOW_SLOTS = [
@@ -2241,17 +2559,42 @@ jobs:
       config_path: taskdock.yml
 `
 
+  const existingCfg = cfg.existingCfg || null
+  const primaryAvailLabel = existingCfg?.labels?.available?.[0] || 'status: available'
+  const trackOptions = []
+  const seenTrackOpts = new Set()
+  if (Array.isArray(existingCfg?.tracks) && existingCfg.tracks.length > 0) {
+    for (const tr of existingCfg.tracks) {
+      const opt = (Array.isArray(tr.labels) && tr.labels[0]) || tr.key || ''
+      const cleanOpt = String(opt).trim()
+      if (cleanOpt && !seenTrackOpts.has(cleanOpt.toLowerCase())) {
+        seenTrackOpts.add(cleanOpt.toLowerCase())
+        trackOptions.push(cleanOpt)
+      }
+    }
+  }
+  if (trackOptions.length === 0) {
+    trackOptions.push('track: core')
+  }
+  const trackOptionsYaml = trackOptions
+    .map((opt) => `        - ${JSON.stringify(opt)}`)
+    .join('\n')
+  const issueTemplatePath = existingCfg?.issueTemplate || '.github/ISSUE_TEMPLATE/taskdock-task.yml'
+
   const issueTemplate = `name: "[Task] Community Task"
 description: "Create a structured AI-friendly community task tracked by TaskDock"
 title: "[Task] "
-labels: ["status: available"]
+labels: [${JSON.stringify(primaryAvailLabel)}]
 body:
-  - type: input
+  - type: dropdown
     id: track
     attributes:
-      label: Track Label
-      description: "Optional track label, e.g. track: core"
-      placeholder: "track: core"
+      label: Track / 所属赛道
+      description: "Synced from tracks in taskdock.yml"
+      options:
+${trackOptionsYaml}
+    validations:
+      required: false
   - type: textarea
     id: goal
     attributes:
@@ -2391,20 +2734,20 @@ jobs:
     files.push(['.github/workflows/taskdock-task-lint.yml', wfTaskLint])
   }
   files.push(
-    ['.github/ISSUE_TEMPLATE/taskdock-task.yml', issueTemplate],
+    [issueTemplatePath, issueTemplate],
     ['.github/pull_request_template.md', prTemplate],
     ['AGENTS.md', agentsMd],
   )
-  return files
+  return { files, issueTemplatePath }
 }
 
 async function runInit(opts) {
   const targetDir = path.resolve(opts.dir)
-  fs.mkdirSync(targetDir, { recursive: true })
+  const existingCfg = fs.existsSync(targetDir) ? readTaskdockConfig(targetDir) : null
 
-  let repo = opts.repo || detectGitHubRepo(targetDir)
-  let name = opts.name
-  let locale = opts.locale || 'zh-CN'
+  let repo = opts.repo || existingCfg?.primaryRepo || (fs.existsSync(targetDir) ? detectGitHubRepo(targetDir) : '')
+  let name = opts.name || existingCfg?.name || ''
+  let locale = opts.locale || existingCfg?.locale || 'zh-CN'
   let accent = opts.accent
   const snapshotOutput = (opts.snapshotOutput || 'artifact').toLowerCase()
 
@@ -2444,7 +2787,7 @@ async function runInit(opts) {
     throw new Error(`Invalid --snapshot-output "${snapshotOutput}", expected artifact, branch, or both`)
   }
 
-  const files = buildFiles({
+  const { files, issueTemplatePath } = buildFiles({
     repo,
     name,
     locale,
@@ -2455,16 +2798,49 @@ async function runInit(opts) {
     withBugTriage: opts.withBugTriage,
     withPrGuard: opts.withPrGuard,
     withTaskLint: opts.withTaskLint,
+    existingCfg,
   })
+
+  if (!opts.dryRun) {
+    fs.mkdirSync(targetDir, { recursive: true })
+  }
+
   for (const [relPath, content] of files) {
     const absPath = path.join(targetDir, relPath)
-    if (fs.existsSync(absPath) && !opts.force) {
+    const exists = fs.existsSync(absPath)
+    const isSyncableTemplate = relPath === issueTemplatePath
+    const shouldOverwrite = Boolean(opts.force || (opts.syncTemplates && isSyncableTemplate))
+
+    if (opts.dryRun) {
+      if (exists && !shouldOverwrite) {
+        console.log(`[dry-run] would skip ${relPath} (already exists)`)
+      } else if (exists) {
+        console.log(`[dry-run] would update ${relPath}`)
+      } else {
+        console.log(`[dry-run] would write ${relPath}`)
+      }
+      continue
+    }
+
+    if (exists && !shouldOverwrite) {
       console.log(`[skip]  ${relPath} (already exists; pass --force to overwrite)`)
+      if (isSyncableTemplate && existingCfg?.tracks?.length > 0) {
+        try {
+          const currentText = fs.readFileSync(absPath, 'utf8')
+          if (currentText.replace(/\r\n/g, '\n').trim() !== content.replace(/\r\n/g, '\n').trim()) {
+            console.log(
+              `[hint]  ${relPath} tracks differ from taskdock.yml; run "taskdock init --sync-templates" to refresh the dropdown.`,
+            )
+          }
+        } catch {
+          // ignore read error
+        }
+      }
       continue
     }
     fs.mkdirSync(path.dirname(absPath), { recursive: true })
     fs.writeFileSync(absPath, content, 'utf8')
-    console.log(`[write] ${relPath}`)
+    console.log(exists && opts.syncTemplates && !opts.force ? `[sync]  ${relPath}` : `[write] ${relPath}`)
   }
 
   let githubResult = null
@@ -2477,6 +2853,11 @@ async function runInit(opts) {
       dryRun: opts.dryRun,
       headless: opts.headless,
     })
+  }
+
+  if (opts.dryRun) {
+    console.log(`\n[dry-run] Preview complete for ${targetDir}. No local files were written.`)
+    return
   }
 
   console.log(`\nTaskDock initialized (${opts.headless ? 'headless' : 'full'} mode) in ${targetDir}`)
@@ -2517,6 +2898,8 @@ async function main() {
     await runPrompt(opts)
   } else if (opts.command === 'claim') {
     await runClaim(opts)
+  } else if (opts.command === 'seed') {
+    await runSeed(opts)
   } else {
     throw new Error(`Unknown command "${opts.command}". Run "taskdock --help" for usage.`)
   }

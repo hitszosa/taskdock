@@ -22,6 +22,9 @@ permissions:
 jobs:
   reconcile:
     runs-on: ubuntu-latest
+    concurrency:
+      group: taskdock-reconcile-${{ github.repository }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
         with:

@@ -1334,7 +1334,8 @@ def build_files(
     snapshot_output: str = "artifact",
     with_pr_guard: bool = False,
     with_task_lint: bool = False,
-) -> list[tuple[str, str]]:
+    existing_cfg: dict[str, Any] | None = None,
+) -> tuple[list[tuple[str, str]], str]:
     repo_short = repo.split("/")[1] if "/" in repo else "project"
     base_path = f"/{repo_short}/"
     bug_triage_yaml = (
@@ -1596,17 +1597,36 @@ jobs:
       config_path: taskdock.yml
 """
 
-    issue_template = """name: "[Task] Community Task"
+    primary_avail_label = (
+        ((existing_cfg or {}).get("labels") or {}).get("available") or ["status: available"]
+    )[0]
+    track_options: list[str] = []
+    seen_track_opts: set[str] = set()
+    for tr in (existing_cfg or {}).get("tracks") or []:
+        t_labels = tr.get("labels") or []
+        opt = str((t_labels[0] if t_labels else tr.get("key")) or "").strip()
+        if opt and opt.lower() not in seen_track_opts:
+            seen_track_opts.add(opt.lower())
+            track_options.append(opt)
+    if not track_options:
+        track_options.append("track: core")
+    track_options_yaml = "\n".join(f"        - {json.dumps(opt, ensure_ascii=False)}" for opt in track_options)
+    issue_template_path = (existing_cfg or {}).get("issueTemplate") or ".github/ISSUE_TEMPLATE/taskdock-task.yml"
+
+    issue_template = f"""name: "[Task] Community Task"
 description: "Create a structured AI-friendly community task tracked by TaskDock"
 title: "[Task] "
-labels: ["status: available"]
+labels: [{json.dumps(primary_avail_label, ensure_ascii=False)}]
 body:
-  - type: input
+  - type: dropdown
     id: track
     attributes:
-      label: Track Label
-      description: "Optional track label, e.g. track: core"
-      placeholder: "track: core"
+      label: Track / 所属赛道
+      description: "Synced from tracks in taskdock.yml"
+      options:
+{track_options_yaml}
+    validations:
+      required: false
   - type: textarea
     id: goal
     attributes:
@@ -1747,12 +1767,12 @@ jobs:
         files.append((".github/workflows/taskdock-task-lint.yml", wf_task_lint))
     files.extend(
         [
-            (".github/ISSUE_TEMPLATE/taskdock-task.yml", issue_template),
+            (issue_template_path, issue_template),
             (".github/pull_request_template.md", pr_template),
             ("AGENTS.md", agents_md),
         ]
     )
-    return files
+    return (files, issue_template_path)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1803,6 +1823,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Also scaffold taskdock-task-lint.yml and enable governance.taskLint",
     )
     parser.add_argument(
+        "--sync-templates",
+        "--sync-template",
+        dest="sync_templates",
+        action="store_true",
+        help="Refresh the Issue Form template dropdown from tracks in taskdock.yml",
+    )
+    parser.add_argument(
         "--github",
         action="store_true",
         help="Bootstrap GitHub labels (and Pages in full mode) via gh CLI",
@@ -1817,7 +1844,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Preview GitHub bootstrap commands without executing gh",
+        help="Preview planned local file writes and GitHub commands without mutating disk or remote",
     )
     parser.add_argument(
         "--skip-remote",
@@ -1843,8 +1870,13 @@ def main(argv: list[str] | None = None) -> int:
             as_json=args.json,
         )
 
-    target_dir.mkdir(parents=True, exist_ok=True)
-    repo = args.repo or detect_github_repo(target_dir) or "owner/project"
+    existing_cfg = read_taskdock_config(target_dir) if target_dir.is_dir() else None
+    repo = (
+        args.repo
+        or (existing_cfg or {}).get("primaryRepo")
+        or (detect_github_repo(target_dir) if target_dir.is_dir() else "")
+        or "owner/project"
+    )
     if not re.match(r"^[^/\s]+/[^/\s]+$", repo):
         print(f"Error: Invalid --repo '{repo}', expected 'owner/repo'", file=sys.stderr)
         return 1
@@ -1852,8 +1884,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: Invalid --accent '{args.accent}', expected #RRGGBB", file=sys.stderr)
         return 1
 
-    name = args.name or repo.split("/")[1]
-    for rel_path, content in build_files(
+    name = args.name or (existing_cfg or {}).get("name") or repo.split("/")[1]
+    files, issue_template_path = build_files(
         repo,
         name,
         args.locale,
@@ -1864,14 +1896,42 @@ def main(argv: list[str] | None = None) -> int:
         snapshot_output=args.snapshot_output,
         with_pr_guard=args.with_pr_guard,
         with_task_lint=args.with_task_lint,
-    ):
+        existing_cfg=existing_cfg,
+    )
+
+    if not args.dry_run:
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+    for rel_path, content in files:
         out_path = target_dir / rel_path
-        if out_path.exists() and not args.force:
+        exists = out_path.exists()
+        is_syncable_tpl = rel_path == issue_template_path
+        should_overwrite = bool(args.force or (args.sync_templates and is_syncable_tpl))
+
+        if args.dry_run:
+            if exists and not should_overwrite:
+                print(f"[dry-run] would skip {rel_path} (already exists)")
+            elif exists:
+                print(f"[dry-run] would update {rel_path}")
+            else:
+                print(f"[dry-run] would write {rel_path}")
+            continue
+
+        if exists and not should_overwrite:
             print(f"[skip]  {rel_path} (already exists; pass --force to overwrite)")
+            if is_syncable_tpl and existing_cfg and existing_cfg.get("tracks"):
+                try:
+                    current_text = out_path.read_text(encoding="utf-8")
+                    if current_text.replace("\r\n", "\n").strip() != content.replace("\r\n", "\n").strip():
+                        print(
+                            f'[hint]  {rel_path} tracks differ from taskdock.yml; run "init_taskdock.py --sync-templates" to refresh the dropdown.'
+                        )
+                except OSError:
+                    pass
             continue
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(content, encoding="utf-8")
-        print(f"[write] {rel_path}")
+        print(f"[sync]  {rel_path}" if (exists and args.sync_templates and not args.force) else f"[write] {rel_path}")
 
     if args.github or args.seed_starter:
         _, rc = run_github_bootstrap(
@@ -1884,6 +1944,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         if rc != 0:
             return rc
+
+    if args.dry_run:
+        print(f"\n[dry-run] Preview complete for {target_dir}. No local files were written.")
+        return 0
 
     print(f"\nTaskDock initialized ({'headless' if args.headless else 'full'} mode) in {target_dir}")
     if args.headless and args.snapshot_output in ("branch", "both"):
