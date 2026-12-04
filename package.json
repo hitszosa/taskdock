@@ -1,0 +1,33 @@
+{
+  "name": "taskdock",
+  "version": "0.2.0",
+  "description": "AI-native open-source community workbench: zero-server task board, Anti-Slop PR guardrails, headless snapshot engine, and CLI.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "taskdock": "./cli/bin/taskdock.mjs"
+  },
+  "files": [
+    "cli/bin/**",
+    "docs/**",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "open-source",
+    "community",
+    "github-actions",
+    "ai-agent",
+    "anti-slop",
+    "headless",
+    "task-board"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kajimi16/taskdock.git"
+  }
+}

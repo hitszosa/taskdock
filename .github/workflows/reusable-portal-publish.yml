@@ -12,7 +12,7 @@ on:
         description: TaskDock release tag or branch to execute
         required: false
         type: string
-        default: v0.1
+        default: v0.2
       deploy:
         description: Whether to deploy built portal to GitHub Pages (false for PR checks)
         required: false

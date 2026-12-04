@@ -1,8 +1,8 @@
 # TaskDock
 
-[中文文档](./README.zh-CN.md) · [Live Dogfooding Portal](https://kajimi16.github.io/taskdock/) · [Data Contract](./docs/data-contract.md)
+[中文文档](./README.zh-CN.md) · [Live Dogfooding Portal](https://kajimi16.github.io/taskdock/) · [Data Contract](./docs/data-contract.md) · [CLI Reference](./docs/cli-reference.md)
 
-**AI-native open-source community workbench**: turn plain GitHub Issues into a zero-server task board where contributors pair with AI coding agents (`Claude Code`, `Cursor`, `Codex`, `Antigravity`), claim tasks without collisions, verify locally, and land clean PRs.
+**AI-native open-source community workbench**: turn plain GitHub Issues into a zero-server task board where contributors pair with AI coding agents (`Claude Code`, `Cursor`, `Codex`, `Antigravity`), claim tasks without collisions, pass deterministic **Anti-Slop PR Guardrails**, and land clean PRs—at **$0 server cost and $0 LLM API cost**.
 
 > Proven in production on [OH-MY-HITA](https://kajimi16.github.io/OH-MY-HITA/), where an external contributor picked up the workbench task packs on launch night and shipped **6 green cross-platform PRs in one evening**.
 
@@ -10,45 +10,54 @@
 
 ## Why TaskDock?
 
-Most open-source repositories only offer raw GitHub Issues plus a long `CONTRIBUTING.md`. First-time contributors (and their AI coding agents) don't know which files to touch, how to test safely, or whether someone else is already working on an issue.
+Most open-source repositories face two opposite problems in the AI era:
+1. Good contributors (and their AI coding agents) don't know which files to touch, how to verify safely, or whether someone else already claimed an issue.
+2. Maintainers are flooded by **AI slop PRs**—unclaimed drive-by PRs, scope drift into unrelated files/CI workflows, and untested boilerplate.
 
-TaskDock adds **zero servers** and **zero database hosting**—everything runs natively on GitHub Issues, GitHub Actions Reusable Workflows, and GitHub Pages:
+TaskDock solves both natively on GitHub Issues, GitHub Actions Reusable Workflows, and GitHub Pages (**zero servers, zero LLM keys**):
 
-1. **Single-file Config (`taskdock.yml`)**: Declare brand colors, bilingual tracks (`zh-CN` / `en`), multi-repo aggregation, roadmap stages, and AI guide files.
-2. **Bilingual Claim & Governance Workflows**: Comment `/claim` or `/认领` to self-assign; `/unclaim` or `/取消认领` to release; automatic stale nudges (7d), auto-release (10d), and label state self-healing.
-3. **4-Section Human & AI Task Protocol**: Issues naturally parse into `Goal`, `Entry Files`, `Checklist`, and `Verify Command`—rendered on the portal and copied in one click as an AI Agent Task Pack.
-4. **PR Hygiene & Privacy Guardrails**: Enforce Semantic PR titles, run `gitleaks`, and block sensitive files/campus/user PII automatically.
-5. **Bilingual Editorial Portal (`zh-CN` / `en`)**: Config-driven task board, roadmap progress, contributor badge wall (`first-merge`, `multi-track`, `cross-repo`, `core-builder`), plus an open [`community-data.json`](./docs/data-contract.md) contract if you bring your own custom site.
+1. **Single-file Config (`taskdock.yml`)**: Declare tracks, bilingual copy (`zh-CN` / `en`), multi-repo aggregation, roadmap milestones, privacy rules, and guard policies.
+2. **Bilingual Claim & Self-Healing Governance**: Comment `/claim` or `/认领` to self-assign; `/unclaim` or `/取消认领` to release; automatic stale nudges (7d), auto-release (10d), and label/closed-PR state reconciliation (`reconcile`).
+3. **Anti-Slop PR Guardrails (`v0.2`)**:
+   - **Zero-Checkout `reusable-pr-guard.yml`** (`pull_request_target` pure GitHub API—no Pwn Request risk): enforces **Claim-before-PR**, **Scope Drift & High-Risk Redlines** against Issue `Entry Files`, **Verification Proof** (rejects untouched PR template placeholders), and optional **`VOUCHED.td` (Trustdown)** explicit trust lists with `off | warn | enforce` rollout modes.
+   - **Agent-Ready Task Lint (`reusable-task-lint.yml`)**: validates that open task Issues include all 4 sections and verifies `Entry Files` exist on the default branch (with `(new)` marker & fuzzy path suggestions).
+   - **Sandboxed PR Hygiene (`reusable-pr-hygiene.yml`)**: Semantic PR titles + `gitleaks` + extensible `pii_guard.py`.
+4. **First-Class Headless Mode (`mode: headless`)**: Already have a custom website or docs portal (like OH-MY-HITA, VitePress, Docusaurus, Astro)? Run `reusable-snapshot.yml` to publish versioned [`community-data.v1.schema.json`](./docs/schema/community-data.v1.schema.json) snapshots as a **workflow artifact** or non-destructive **data branch** without touching your GitHub Pages setup.
+5. **Bilingual Portal + Zero-Dependency CLI**: Built-in `zh-CN` / `en` portal with AI Task Packs, milestone/Agent-Ready signals, and contributor badges—plus `taskdock init / doctor / list / prompt / claim` via Node >= 18 or Python 3.
 
 ---
 
 ## Quick Start (60 Seconds, Existing Repo)
 
-### 1. Bootstrap config, workflows & GitHub settings in one command
+### Full Mode (Governance + Built-in GitHub Pages Portal)
 Using Node.js (>= 18):
 ```sh
-npx github:kajimi16/taskdock init --github --seed-starter
+npx github:kajimi16/taskdock init --with-pr-guard --with-task-lint --github --seed-starter
 ```
 Or using zero-dependency Python 3:
 ```sh
-curl -sSL https://raw.githubusercontent.com/kajimi16/taskdock/v0.1/scripts/init_taskdock.py -o init_taskdock.py
-python3 init_taskdock.py --github --seed-starter
+curl -sSL https://raw.githubusercontent.com/kajimi16/taskdock/v0.2/scripts/init_taskdock.py -o init_taskdock.py
+python3 init_taskdock.py --with-pr-guard --with-task-lint --github --seed-starter
 ```
 
-> Tip: Add `--with-bug-triage` to also enable the optional bug-to-task triage workflow, or `--dry-run` to preview the exact `gh` commands before running them.
+### Headless Mode (Governance + JSON Snapshot Only, Preserves Existing Site)
+```sh
+npx github:kajimi16/taskdock init --headless --snapshot-output branch --with-pr-guard --with-task-lint --github
+```
+
+> Tip: Add `--with-bug-triage` to enable automatic bug-to-task triage, or `--dry-run` to preview exact `gh` commands before running them.
 
 This generates:
-- `taskdock.yml`
-- Thin caller workflows in `.github/workflows/taskdock-*.yml` referencing `kajimi16/taskdock/.github/workflows/reusable-*.yml@v0.1`
+- `taskdock.yml` (referencing reusable workflows pinned at `@v0.2`)
+- Thin caller workflows in `.github/workflows/taskdock-*.yml`
 - `.github/ISSUE_TEMPLATE/taskdock-task.yml`, `.github/pull_request_template.md`, `AGENTS.md`
-- Canonical GitHub labels (`status:*`, `good first issue`, `difficulty: advanced`, `track:*`, `bug`), GitHub Pages (`GitHub Actions` build type), and an optional starter 4-section `[Task]` issue via `gh`.
+- Canonical GitHub labels (and GitHub Pages in `full` mode; skipped automatically in `headless` mode)
 
-### 2. Commit, Push & Verify Health with `taskdock doctor`
-Commit and push the generated files, then run end-to-end diagnostics:
+### Commit, Push & Verify Health with `taskdock doctor`
 ```sh
 npx github:kajimi16/taskdock doctor
 ```
-See [CLI Reference](./docs/cli-reference.md) for all flags (`--skip-remote`, `--json`, `list`, `prompt`, `claim`).
+`doctor` works for both fresh repos and existing repos with custom workflow filenames or custom `agent.issueTemplate`. See [CLI Reference](./docs/cli-reference.md) for all commands (`init`, `doctor`, `list`, `prompt`, `claim`).
 
 ---
 
@@ -56,6 +65,7 @@ See [CLI Reference](./docs/cli-reference.md) for all flags (`--skip-remote`, `--
 
 ```sh
 python3 -B engine/config.py --check taskdock.yml
+python3 -B engine/schema_check.py portal/public/data/community-data.json
 python3 -B -m unittest discover -s engine/tests -v
 node cli/test_cli.mjs
 python3 -B engine/pii_guard.py --all --config taskdock.yml

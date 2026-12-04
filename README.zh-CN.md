@@ -1,41 +1,51 @@
 # TaskDock · AI 时代开源社区协作工作台
 
-[English README](./README.md) · [在线 Dogfooding 门户](https://kajimi16.github.io/taskdock/) · [数据契约规范](./docs/data-contract.md)
+[English README](./README.md) · [在线 Dogfooding 门户](https://kajimi16.github.io/taskdock/) · [数据契约规范](./docs/data-contract.md) · [CLI 命令参考](./docs/cli-reference.md)
 
-**零服务器成本、GitHub 原生的开源社区协作工作台**：维护者用一份 `taskdock.yml` 定义赛道与规范，外部贡献者浏览门户看板、一键复制「AI Agent 任务包」交给 Claude Code / Cursor / Codex / Antigravity 按规矩开发，评论 `/认领` 或 `/claim` 自动防撞车，提交 PR 自动完成安全与隐私护栏检查。
+**零服务器、零 LLM API 成本的 GitHub 原生开源协作工作台**：采用 BYO-Agent（贡献者自带 Claude Code / Cursor / Codex / Antigravity 算力）模式——维护者只需一份 `taskdock.yml`，即可同时获得 **4 段式任务协议、防撞车认领、Anti-Slop 反垃圾 AI PR 护栏、Headless 无头数据引擎** 与双语门户。
 
 > 本模式已在 [OH-MY-HITA](https://kajimi16.github.io/OH-MY-HITA/) 实战验证：门户上线当晚，即有外部贡献者直接按任务包领活并一次性合入 **6 个跨端 PR**。
 
 ---
 
-## 核心能力（v0.1 MVP）
+## 核心能力（v0.2）
 
-1. **零侵入接入**：只需一份 `taskdock.yml` + 数行引用的 GitHub Reusable Workflows（`@v0.1`），升级仅需改版本号，不污染业务代码。
-2. **中英双语任务治理**：同时识别 `/认领` `/领` `/claim` 与 `/取消认领` `/释放` `/unclaim`；内置 7 天提醒、10 天超时自动释放及状态自愈巡检（`reconcile`）。
-3. **4 段式人机共用任务协议**：Issue 按 `背景与目标 / 推荐入口文件 / 验收标准 / 验证命令` 编写，兼容所有主流 AI 编程代理与人类阅读；门户支持切换「纯 Prompt」与「含 CLI 完整包」。
-4. **PR 卫生与防泄密护栏**：Semantic PR 标题校验 + `gitleaks` 扫描 + 可扩展 `pii_guard.py` 敏感文件/自定义正则拦截。
-5. **配置驱动双语门户 & 开放数据契约**：内置中英实时切换、深浅主题、路线图与 4 维贡献者徽章墙；如已有定制官网（如 OH-MY-HITA），也可只接入后端治理与公开的 `community-data.json`。
+1. **零侵入接入（`@v0.2`）**：只需一份 `taskdock.yml` + 数行引用的 GitHub Reusable Workflows，升级仅改版本 Tag，不污染业务代码。
+2. **中英双语认领与状态自愈**：同时识别 `/认领` `/领` `/claim` 与 `/取消认领` `/释放` `/unclaim`；内置 7 天提醒、10 天超时自动释放、标签不一致修复与**已合入 PR 遗漏关单自动补关**（`reconcile`）。
+3. **Anti-Slop 反 AI 垃圾 PR 护栏套件（v0.2 新增）**：
+   - **零检出 PR 守卫（`reusable-pr-guard.yml`）**：基于 `pull_request_target` 纯 API 审查（零 `actions/checkout`，杜绝 Pwn Request 漏洞），确定性校验 **Claim-before-PR 认领门禁**、**Scope Drift 越界改动与高危路径红线**、**本地验证证据防占位符**，以及可选的 **`VOUCHED.td` 显式信任名单**，支持 `off | warn | enforce` 渐进切换。
+   - **Agent-Ready 任务体检（`reusable-task-lint.yml`）**：任务创建/编辑时校验 4 段式完整性，并调用 Git Tree API 校验 `Entry Files` 路径在默认分支真实存在（支持 `(new)` 新建标记与拼写纠错建议）。
+   - **沙箱代码卫生扫描（`reusable-pr-hygiene.yml`）**：Semantic PR 标题 + `gitleaks` + 可扩展 `pii_guard.py`（支持 `skipPrefixes` 与行内豁免标记）。
+4. **Headless 无头模式一等公民（`mode: headless`）**：已有定制官网或文档站（如 OH-MY-HITA、VitePress、Docusaurus、Astro）时，可仅接入底层治理与 `reusable-snapshot.yml`，按正式版 [`community-data.v1.schema.json`](./docs/schema/community-data.v1.schema.json) 输出至 **Artifact** 或**非破坏性数据分支**，绝不覆盖既有 GitHub Pages。
+5. **双语门户 + 零依赖 CLI**：内置中英切换、深浅主题、里程碑 / `Agent 就绪` 信号、AI 任务包一键复制，以及 `taskdock init / doctor / list / prompt / claim` 全流程工具链。
 
 ---
 
-## 5 分钟快速接入（已有仓库）
+## 60 秒快速接入（已有仓库）
 
-### 第 1 步：一键生成配置与轻量工作流
+### 完整模式（治理工作流 + 内置双语门户）
 Node.js (>= 18)：
 ```sh
-npx github:kajimi16/taskdock init
+npx github:kajimi16/taskdock init --with-pr-guard --with-task-lint --github --seed-starter
 ```
 或纯 Python 3 零依赖回退：
 ```sh
-curl -sSL https://raw.githubusercontent.com/kajimi16/taskdock/v0.1/scripts/init_taskdock.py -o init_taskdock.py
-python3 init_taskdock.py
+curl -sSL https://raw.githubusercontent.com/kajimi16/taskdock/v0.2/scripts/init_taskdock.py -o init_taskdock.py
+python3 init_taskdock.py --with-pr-guard --with-task-lint --github --seed-starter
 ```
 
-### 第 2 步：开启 GitHub Pages
-在仓库 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。
+### Headless 无头模式（已有官网，仅接入治理与 JSON 快照）
+```sh
+npx github:kajimi16/taskdock init --headless --snapshot-output branch --with-pr-guard --with-task-lint --github
+```
 
-### 第 3 步：发布任务并开始协作
-按生成好的 `.github/ISSUE_TEMPLATE/taskdock-task.yml` 创建第一个带有 `status: available`（或 `状态: 可认领`）标签的任务，门户将在 ~30 秒内自动发布上线。
+> 提示：可附加 `--with-bug-triage` 开启 Bug 自动转任务，或附加 `--dry-run` 仅预览 `gh` 命令不执行远端变更。
+
+### 提交推送并运行体检
+```sh
+npx github:kajimi16/taskdock doctor
+```
+`doctor` 同时兼容新仓库与存量仓库（自动按 `reusable-*.yml` 引用识别自定义工作流文件名，支持 `agent.issueTemplate` 配置自定义 Issue 模板路径）。更多子命令见 [CLI 命令参考](./docs/cli-reference.md)。
 
 ---
 

@@ -124,22 +124,35 @@ roadmap:
     description:
       zh-CN: "taskdock.yml 配置、5 个 Reusable Workflows、双语门户与一键 init"
       en: "Config schema, 5 reusable workflows, bilingual portal, and init CLI"
-    status: active
+    status: done
     tracks:
       - engine
       - portal
       - cli
   - id: v0.2
-    tag: "v0.2 · Ecosystem"
+    tag: "v0.2 · Anti-Slop & Headless"
     title:
-      zh-CN: "Bug 自动转任务与旗舰样板接入"
-      en: "Bug-to-Task & Showcase Migration"
+      zh-CN: "反 AI 垃圾 PR 护栏与 Headless 无头模式"
+      en: "Anti-Slop PR Guardrails & Headless Mode"
     description:
-      zh-CN: "可选 Bug 自动入大厅、独立任务 CLI 与 OH-MY-HITA 样板迁移"
-      en: "Optional bug triage workflow, standalone task CLI, and OH-MY-HITA showcase"
-    status: planned
+      zh-CN: "零检出 PR Guard（认领门禁/越界检测/验证证据/VOUCHED.td）、Agent-Ready Task Lint、Headless 快照工作流与 Schema v1"
+      en: "Zero-checkout PR Guard (claim/scope/proof/VOUCHED.td), Agent-Ready Task Lint, Headless Snapshot workflow, and JSON Schema v1"
+    status: active
     tracks:
       - engine
+      - portal
+      - cli
+  - id: v0.3
+    tag: "v0.3 · Embeddable Board"
+    title:
+      zh-CN: "零依赖嵌入式 <taskdock-board> 组件"
+      en: "Zero-Dependency <taskdock-board> Web Component"
+    description:
+      zh-CN: "一行代码嵌入 VitePress / Docusaurus / Astro / 任意官网的 Shadow DOM 任务看板"
+      en: "One-line Shadow DOM custom element for embedding community-data.json into any docs site or homepage"
+    status: planned
+    tracks:
+      - portal
       - cli
 
 privacy:
