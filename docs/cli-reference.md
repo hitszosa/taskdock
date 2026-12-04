@@ -16,7 +16,8 @@ node cli/bin/taskdock.mjs <command> [options]
 
 | Command | Purpose |
 |---|---|
-| `taskdock init` | Scaffold `taskdock.yml`, thin reusable workflows, issue/PR templates, and `AGENTS.md` |
+| `taskdock init` | Scaffold `taskdock.yml`, thin reusable workflows, templates, `AGENTS.md`, and optionally bootstrap GitHub labels/Pages/starter task |
+| `taskdock doctor` | Validate `taskdock.yml`, workflows, templates, `AGENTS.md`, `git remote`, GitHub labels/Pages, and live `community-data.json` schema v1 health |
 | `taskdock list` | Fetch `community-data.json` and print a filtered table (or JSON) of tasks |
 | `taskdock prompt <issue>` | Print the exact AI Agent Task Pack for an issue (matching the web portal) |
 | `taskdock claim <issue>` | Post a claim command via `gh issue comment` (or print fallback command & URL) |
@@ -25,7 +26,7 @@ node cli/bin/taskdock.mjs <command> [options]
 
 ## Snapshot Auto-Resolution (`--source`)
 
-`list`, `prompt`, and `claim` load task metadata from `community-data.json` using the following resolution order:
+`list`, `prompt`, `claim`, and `doctor` load task metadata from `community-data.json` using the following resolution order:
 
 1. Explicit `--source <url-or-file>`: accepts either a local file path or an `http://` / `https://` URL.
 2. Local build output: `<dir>/portal/public/data/community-data.json` (where `<dir>` defaults to `.`).
@@ -36,7 +37,7 @@ node cli/bin/taskdock.mjs <command> [options]
 
 ## `taskdock init`
 
-Bootstrap TaskDock configuration and GitHub Actions workflows in a repository.
+Bootstrap TaskDock configuration, GitHub Actions workflows, and (optionally) GitHub repository settings in one command.
 
 ```sh
 taskdock init [options]
@@ -49,8 +50,69 @@ taskdock init [options]
 - `--accent <#RRGGBB>`: Brand accent hex color (default: `#2563EB`).
 - `--ref <git-ref>`: Reusable workflow ref to pin (default: `v0.1`).
 - `--dir <path>`: Target directory (default: `.`).
+- `--with-bug-triage`: Also scaffold `.github/workflows/taskdock-bug-triage.yml` (referencing `reusable-bug-triage.yml@<ref>`) and enable `governance.bugTriage.enabled: true` in `taskdock.yml`.
+- `--github`: Bootstrap GitHub repository settings via `gh` CLI (or print exact fallback commands if `gh` is missing):
+  - Idempotently creates/syncs canonical TaskDock labels (`status: available`, `status: claimed`, `status: blocked`, `good first issue`, `difficulty: advanced`, `bug`, plus `track:*` labels derived from `taskdock.yml`).
+  - Enables or updates GitHub Pages with `build_type=workflow` (`GitHub Actions`) via `gh api`.
+- `--seed-starter` (alias `--seed-task`): Creates an initial structured 4-section `[Task]` issue on GitHub (idempotently skipping if already created; implies `--github`).
+- `--dry-run`: Print the exact `gh` commands for `--github` / `--seed-starter` without executing any remote API calls.
 - `-y, --yes`: Skip interactive prompts and use defaults.
 - `-f, --force`: Overwrite existing files.
+
+### Examples
+```sh
+# 60-second full bootstrap: local files + bug triage + GitHub labels & Pages + starter task
+npx github:kajimi16/taskdock init --with-bug-triage --github --seed-starter
+
+# Preview exact GitHub CLI commands without calling GitHub
+npx github:kajimi16/taskdock init --repo owner/repo --github --seed-starter --dry-run --yes
+
+# Python 3 zero-dependency fallback (same flags supported)
+python3 scripts/init_taskdock.py --with-bug-triage --github --seed-starter --dry-run --yes
+```
+
+---
+
+## `taskdock doctor`
+
+Run end-to-end deployment diagnostics on a TaskDock repository with actionable `PASS` / `WARN` / `FAIL` status lines and standard exit codes (`0` when all checks pass or only warnings occur; `1` if any check fails).
+
+```sh
+taskdock doctor [--dir <path>] [--skip-remote] [--repo <owner/repo>] [--source <url|file>] [--json]
+```
+
+### Options
+- `--dir <path>`: Target repository directory (default: `.`).
+- `--skip-remote` (alias `--offline`): Run only local repository & config checks without invoking `gh` or making HTTP requests.
+- `--repo <owner/repo>`: Override repository slug for remote label/Pages/snapshot checks.
+- `--source <url|file>`: Override `community-data.json` URL or local file path to validate against schema v1.
+- `--json`: Output a machine-readable JSON diagnostics report (`{ ok, targetDir, repo, skipRemote, summary, checks }`).
+
+### Checks Performed
+- **Local checks (always run)**:
+  - `taskdock.yml` presence & schema validation (calls `engine/config.py --check` when available, otherwise runs built-in structural validation).
+  - Required workflows in `.github/workflows/`: `taskdock-claim.yml`, `taskdock-stale.yml`, `taskdock-reconcile.yml`, `taskdock-pr-hygiene.yml`, `taskdock-portal.yml` (plus `taskdock-bug-triage.yml` if `governance.bugTriage.enabled: true`).
+  - `.github/ISSUE_TEMPLATE/taskdock-task.yml`, PR template, and `AGENTS.md` (plus extra `agent.guideFiles`).
+  - `git remote get-url origin` detection and match against `taskdock.yml`.
+  - Local `community-data.json` schema v1 check when present or passed via `--source <file>`.
+- **Remote checks (skipped with `--skip-remote` / `--offline`)**:
+  - `gh auth status` authentication check.
+  - Repository labels check against canonical labels derived from `taskdock.yml`.
+  - GitHub Pages `build_type: workflow` verification via `gh api repos/<owner>/<repo>/pages`.
+  - Live `community-data.json` HTTP probe and schema v1 validation.
+
+### Examples
+```sh
+# Full local + GitHub + live portal health check
+taskdock doctor
+
+# Offline / CI check with JSON report
+taskdock doctor --dir . --skip-remote --json
+
+# Python 3 zero-dependency fallback (supports both `doctor` subcommand and `--doctor` flag)
+python3 scripts/init_taskdock.py doctor --dir . --skip-remote
+python3 scripts/init_taskdock.py --doctor --dir . --skip-remote --json
+```
 
 ---
 
