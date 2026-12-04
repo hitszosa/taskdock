@@ -3,12 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import json
-import os
 import sys
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -16,6 +12,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from engine.config import load_config
+from engine.github_client import DEFAULT_MAX_PAGES, GitHubAPIError, GitHubClient, resolve_token
 
 
 def api_request(
@@ -24,32 +21,19 @@ def api_request(
     token: Optional[str],
     method: str = "GET",
     payload: Any = None,
+    *,
+    client: Optional[GitHubClient] = None,
 ) -> Any:
-    url = f"https://api.github.com/repos/{repo}{path}"
-    data = None if payload is None else json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data,
-        method=method,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "taskdock-reconciler/0.1",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
+    gh = client or GitHubClient(
+        token="" if token is None else token,
+        user_agent="taskdock-reconciler/0.1",
     )
-    if data is not None:
-        req.add_header("Content-Type", "application/json")
-    if token:
-        req.add_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            raw = resp.read().decode("utf-8", errors="ignore")
-            return json.loads(raw) if raw.strip() else None
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404 and method == "DELETE":
+        return gh.request(method, gh.repo_path(repo, path), payload=payload)
+    except GitHubAPIError as exc:
+        if exc.status == 404 and method.upper() == "DELETE":
             return None
-        body = exc.read().decode("utf-8", errors="ignore")
-        raise RuntimeError(f"GitHub API {exc.code} {method} {path}: {body[:200]}") from exc
+        raise
 
 
 def plan_reconciliation(issue: Dict[str, Any], cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -106,36 +90,57 @@ def plan_reconciliation(issue: Dict[str, Any], cfg: Dict[str, Any]) -> Optional[
     }
 
 
-def apply_plan(repo: str, plan: Dict[str, Any], token: str) -> None:
+def apply_plan(
+    repo: str,
+    plan: Dict[str, Any],
+    token: str,
+    *,
+    client: Optional[GitHubClient] = None,
+) -> None:
     num = plan["number"]
     for label in plan["removeLabels"]:
         encoded = urllib.parse.quote(label, safe="")
-        api_request(repo, f"/issues/{num}/labels/{encoded}", token, method="DELETE")
+        api_request(repo, f"/issues/{num}/labels/{encoded}", token, method="DELETE", client=client)
     if plan["addLabels"]:
-        api_request(repo, f"/issues/{num}/labels", token, method="POST", payload={"labels": plan["addLabels"]})
+        api_request(
+            repo,
+            f"/issues/{num}/labels",
+            token,
+            method="POST",
+            payload={"labels": plan["addLabels"]},
+            client=client,
+        )
 
 
-def reconcile_repo(repo: str, cfg: Dict[str, Any], token: Optional[str], apply: bool) -> List[Dict[str, Any]]:
-    issues: List[Dict[str, Any]] = []
-    page = 1
-    while True:
-        batch = api_request(repo, f"/issues?state=all&per_page=100&page={page}", token) or []
-        if not batch:
-            break
-        issues.extend(batch)
-        if len(batch) < 100:
-            break
-        page += 1
+def reconcile_repo(
+    repo: str,
+    cfg: Dict[str, Any],
+    token: Optional[str],
+    apply: bool,
+    *,
+    client: Optional[GitHubClient] = None,
+    max_pages: int = DEFAULT_MAX_PAGES,
+) -> List[Dict[str, Any]]:
+    gh = client or GitHubClient(
+        token="" if token is None else token,
+        user_agent="taskdock-reconciler/0.1",
+    )
+    issues = gh.get_paginated(
+        gh.repo_path(repo, "/issues"),
+        params={"state": "all", "per_page": 100},
+        max_pages=max_pages,
+    )
 
     plans: List[Dict[str, Any]] = []
+    effective_token = token or gh.token
     for issue in issues:
         plan = plan_reconciliation(issue, cfg)
         if plan:
             plans.append(plan)
             if apply:
-                if not token:
+                if not effective_token:
                     raise RuntimeError("GITHUB_TOKEN is required when running --apply")
-                apply_plan(repo, plan, token)
+                apply_plan(repo, plan, effective_token, client=gh)
     return plans
 
 
@@ -148,7 +153,7 @@ def main(argv: List[str] | None = None) -> int:
 
     cfg = load_config(args.config)
     repo = args.repo or cfg["project"]["primaryRepo"]
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    token = resolve_token()
     plans = reconcile_repo(repo, cfg, token, apply=args.apply)
 
     mode = "APPLIED" if args.apply else "DRY-RUN"
