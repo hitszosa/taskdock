@@ -1,21 +1,59 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
+  ArrowUpDown,
   Bug,
   Check,
   CheckCircle2,
   ClipboardCopy,
+  Clock,
   ExternalLink,
   FileCode2,
   Inbox,
+  LayoutGrid,
+  List,
   MessageCircle,
   RotateCcw,
   Search,
   Sparkles,
   X,
 } from 'lucide-react'
-import { COPY, difficultyLabel, pickText, statusLabel } from '../i18n'
+import { COPY, difficultyLabel, formatRelativeTime, pickText, statusLabel } from '../i18n'
 import type { CommunityTask, DifficultyKey, Locale, TaskStatusKey, TrackSummary } from '../types'
+
+type ViewDensity = 'card' | 'compact'
+type SortMode = 'updated' | 'newest' | 'discussed' | 'good-first'
+
+const DENSITY_STORE_ID = 'taskdock_density_pref'
+
+const DIFFICULTY_RANK: Record<DifficultyKey, number> = {
+  'good-first': 0,
+  standard: 1,
+  advanced: 2,
+}
+
+const STATUS_RANK: Record<TaskStatusKey, number> = {
+  available: 0,
+  claimed: 1,
+  blocked: 2,
+  done: 3,
+}
+
+function detectInitialDensity(): ViewDensity {
+  try {
+    const saved = localStorage.getItem(DENSITY_STORE_ID)
+    if (saved === 'card' || saved === 'compact') return saved
+  } catch {
+    // ignore storage errors
+  }
+  return 'card'
+}
+
+function parseIsoTimestamp(iso: string | undefined | null): number {
+  if (!iso) return 0
+  const parsed = Date.parse(iso)
+  return Number.isFinite(parsed) ? parsed : 0
+}
 
 interface TaskBoardProps {
   tasks: CommunityTask[]
@@ -88,8 +126,18 @@ export function TaskBoard({
   const [statusFilter, setStatusFilter] = useState<'all' | TaskStatusKey>('all')
   const [repoFilter, setRepoFilter] = useState<string>('all')
   const [onlyGoodFirst, setOnlyGoodFirst] = useState(false)
+  const [density, setDensity] = useState<ViewDensity>(detectInitialDensity)
+  const [sortMode, setSortMode] = useState<SortMode>('updated')
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DENSITY_STORE_ID, density)
+    } catch {
+      // ignore storage errors
+    }
+  }, [density])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -145,6 +193,32 @@ export function TaskBoard({
       return haystack.includes(q)
     })
   }, [tasks, activeTrack, statusFilter, repoFilter, onlyGoodFirst, query])
+
+  const sortedTasks = useMemo(() => {
+    const list = [...filteredTasks]
+    list.sort((a, b) => {
+      if (sortMode === 'newest') {
+        const diff = parseIsoTimestamp(b.createdAt) - parseIsoTimestamp(a.createdAt)
+        return diff !== 0 ? diff : b.number - a.number
+      }
+      if (sortMode === 'discussed') {
+        if (b.comments !== a.comments) return b.comments - a.comments
+        const diff = parseIsoTimestamp(b.updatedAt) - parseIsoTimestamp(a.updatedAt)
+        return diff !== 0 ? diff : b.number - a.number
+      }
+      if (sortMode === 'good-first') {
+        const diffRank = DIFFICULTY_RANK[a.difficulty] - DIFFICULTY_RANK[b.difficulty]
+        if (diffRank !== 0) return diffRank
+        const statusDiff = STATUS_RANK[a.status] - STATUS_RANK[b.status]
+        if (statusDiff !== 0) return statusDiff
+        const updatedDiff = parseIsoTimestamp(b.updatedAt) - parseIsoTimestamp(a.updatedAt)
+        return updatedDiff !== 0 ? updatedDiff : b.number - a.number
+      }
+      const updatedDiff = parseIsoTimestamp(b.updatedAt) - parseIsoTimestamp(a.updatedAt)
+      return updatedDiff !== 0 ? updatedDiff : b.number - a.number
+    })
+    return list
+  }, [filteredTasks, sortMode])
 
   const hasActiveFilters =
     query.trim() !== '' ||
@@ -239,6 +313,45 @@ export function TaskBoard({
             />
             <span>{t.onlyGoodFirst}</span>
           </button>
+
+          <div
+            role="group"
+            aria-label={t.viewLabel}
+            className="inline-flex items-center rounded-lg border p-0.5"
+            style={{
+              backgroundColor: 'var(--surface-sub)',
+              borderColor: 'var(--border)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setDensity('card')}
+              aria-pressed={density === 'card'}
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer"
+              style={{
+                backgroundColor: density === 'card' ? 'var(--surface)' : 'transparent',
+                color: density === 'card' ? 'var(--fg)' : 'var(--fg-muted)',
+                boxShadow: density === 'card' ? 'var(--shadow-card)' : 'none',
+              }}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              <span>{t.viewCard}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDensity('compact')}
+              aria-pressed={density === 'compact'}
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer"
+              style={{
+                backgroundColor: density === 'compact' ? 'var(--surface)' : 'transparent',
+                color: density === 'compact' ? 'var(--fg)' : 'var(--fg-muted)',
+                boxShadow: density === 'compact' ? 'var(--shadow-card)' : 'none',
+              }}
+            >
+              <List className="h-3.5 w-3.5" />
+              <span>{t.viewCompact}</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -305,6 +418,29 @@ export function TaskBoard({
               ))}
             </select>
           )}
+
+          <div className="relative flex items-center">
+            <ArrowUpDown
+              className="pointer-events-none absolute left-3 h-3.5 w-3.5"
+              style={{ color: 'var(--fg-muted)' }}
+            />
+            <select
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as SortMode)}
+              aria-label={t.sortLabel}
+              className="w-full rounded-xl border py-2 pr-3 pl-8.5 text-sm font-medium outline-none transition-colors focus:border-[var(--accent)] cursor-pointer md:w-auto"
+              style={{
+                backgroundColor: 'var(--bg)',
+                borderColor: 'var(--border)',
+                color: 'var(--fg)',
+              }}
+            >
+              <option value="updated">{t.sortUpdated}</option>
+              <option value="newest">{t.sortNewest}</option>
+              <option value="discussed">{t.sortDiscussed}</option>
+              <option value="good-first">{t.sortGoodFirst}</option>
+            </select>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -426,14 +562,172 @@ export function TaskBoard({
             )}
           </div>
         </div>
+      ) : density === 'compact' ? (
+        <div className="td-card mt-5 overflow-hidden rounded-2xl">
+          {sortedTasks.map((task) => {
+            const cardId = `${task.repo}#${task.number}`
+            const sc = statusColors(task.status)
+            const dc = difficultyColors(task.difficulty)
+            const isCopied = copiedId === cardId
+            const updatedRelative = formatRelativeTime(task.updatedAt, locale)
+
+            return (
+              <article
+                key={cardId}
+                className="td-row-interactive group border-t first:border-t-0 px-4 py-3 sm:px-5"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 lg:flex-nowrap">
+                    <span
+                      className="shrink-0 rounded-md border px-2 py-0.5 font-mono text-xs font-semibold tabular-nums"
+                      style={{
+                        backgroundColor: 'var(--surface-sub)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--fg-secondary)',
+                      }}
+                    >
+                      {repos.length > 1 ? `${task.repoShort} #${task.number}` : `#${task.number}`}
+                    </span>
+
+                    <span
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold"
+                      style={{ backgroundColor: sc.bg, color: sc.fg, borderColor: sc.border }}
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: sc.dot }} />
+                      {statusLabel(task.status, locale)}
+                    </span>
+
+                    {task.kind === 'bug' && (
+                      <span
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-semibold"
+                        style={{
+                          backgroundColor: 'var(--adv-bg)',
+                          color: 'var(--adv-fg)',
+                          borderColor: 'var(--adv-border)',
+                        }}
+                      >
+                        <Bug className="h-3 w-3" />
+                        {t.bugTag}
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenTask(task)}
+                      title={task.title}
+                      className="min-w-0 basis-full text-left text-sm font-semibold leading-snug tracking-tight transition-colors group-hover:text-[var(--accent-text)] cursor-pointer sm:basis-auto sm:flex-1 lg:truncate"
+                      style={{ color: 'var(--fg)' }}
+                    >
+                      {task.title}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 lg:shrink-0 lg:flex-nowrap lg:justify-end">
+                    <div
+                      className="flex flex-wrap items-center gap-2 text-xs tabular-nums"
+                      style={{ color: 'var(--fg-muted)' }}
+                    >
+                      {task.track && (
+                        <span
+                          className="rounded-md border px-2 py-0.5 text-[11px] font-medium"
+                          style={{
+                            backgroundColor: 'var(--surface-sub)',
+                            borderColor: 'var(--border)',
+                            color: 'var(--fg-secondary)',
+                          }}
+                        >
+                          {trackLabelMap.get(task.track) || task.track}
+                        </span>
+                      )}
+
+                      <span
+                        className="rounded-full border px-2 py-0.5 text-[11px] font-semibold"
+                        style={{ backgroundColor: dc.bg, color: dc.fg, borderColor: dc.border }}
+                      >
+                        {difficultyLabel(task.difficulty, locale)}
+                      </span>
+
+                      {updatedRelative && (
+                        <span
+                          className="inline-flex items-center gap-1"
+                          title={task.updatedAt}
+                        >
+                          <Clock className="h-3 w-3" />
+                          <span>{updatedRelative}</span>
+                        </span>
+                      )}
+
+                      <span className="inline-flex items-center gap-1">
+                        <MessageCircle className="h-3 w-3" />
+                        <span>{task.comments}</span>
+                      </span>
+
+                      {task.checklist.length > 0 && (
+                        <span className="hidden items-center gap-1 sm:inline-flex">
+                          <CheckCircle2 className="h-3 w-3" />
+                          <span>{task.checklist.length}</span>
+                        </span>
+                      )}
+
+                      {task.assignees.length > 0 && (
+                        <img
+                          src={task.assignees[0].avatarUrl}
+                          alt={task.assignees[0].login}
+                          title={`@${task.assignees[0].login}`}
+                          className="h-5 w-5 rounded-full border object-cover"
+                          style={{ borderColor: 'var(--border)' }}
+                        />
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleCardCopy(task)}
+                        className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-semibold transition-colors hover:border-[var(--border-strong)] cursor-pointer"
+                        style={{
+                          backgroundColor: isCopied ? 'var(--good-bg)' : 'var(--surface-sub)',
+                          borderColor: isCopied ? 'var(--good-border)' : 'var(--border)',
+                          color: isCopied ? 'var(--good-fg)' : 'var(--fg)',
+                        }}
+                        title={t.copyAiPack}
+                      >
+                        {isCopied ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <ClipboardCopy className="h-3.5 w-3.5" style={{ color: 'var(--fg-muted)' }} />
+                        )}
+                        <span className="hidden sm:inline">
+                          {isCopied ? t.copiedShort : t.copyAiPack}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenTask(task)}
+                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold text-white transition-opacity hover:opacity-92 cursor-pointer"
+                        style={{ backgroundColor: 'var(--accent)' }}
+                      >
+                        <span>{t.viewDetails}</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            )
+          })}
+        </div>
       ) : (
         <div className="mt-5 grid gap-4 md:grid-cols-2">
-          {filteredTasks.map((task) => {
+          {sortedTasks.map((task) => {
             const cardId = `${task.repo}#${task.number}`
             const sc = statusColors(task.status)
             const dc = difficultyColors(task.difficulty)
             const isCopied = copiedId === cardId
             const extraEntries = task.entries.length > 3 ? task.entries.length - 3 : 0
+            const updatedRelative = formatRelativeTime(task.updatedAt, locale)
 
             return (
               <article
@@ -552,7 +846,7 @@ export function TaskBoard({
                   className="mt-4 flex flex-wrap items-center justify-between gap-2.5 border-t pt-3.5"
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >
-                  <div className="flex items-center gap-3 text-xs tabular-nums" style={{ color: 'var(--fg-muted)' }}>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums" style={{ color: 'var(--fg-muted)' }}>
                     {task.assignees.length > 0 ? (
                       <div className="flex items-center gap-1.5">
                         {task.assignees.slice(0, 2).map((a) => (
@@ -588,6 +882,15 @@ export function TaskBoard({
                       <span className="inline-flex items-center gap-1">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         {task.checklist.length}
+                      </span>
+                    )}
+                    {updatedRelative && (
+                      <span
+                        className="inline-flex items-center gap-1"
+                        title={task.updatedAt}
+                      >
+                        <Clock className="h-3.5 w-3.5" />
+                        <span>{updatedRelative}</span>
                       </span>
                     )}
                   </div>

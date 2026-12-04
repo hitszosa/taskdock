@@ -202,6 +202,15 @@ kbd,
   transform: translateY(-1px);
 }
 
+.td-row-interactive {
+  background-color: var(--surface);
+  transition: background-color 140ms ease;
+}
+
+.td-row-interactive:hover {
+  background-color: var(--surface-sub);
+}
+
 /* Subtle custom scrollbars for code previews and slide-over drawer */
 .td-scroll::-webkit-scrollbar {
   width: 6px;
@@ -270,6 +279,7 @@ kbd,
     scroll-behavior: auto;
   }
   .td-card-interactive,
+  .td-row-interactive,
   .td-backdrop-enter,
   .td-drawer-enter,
   .td-toast-enter {
