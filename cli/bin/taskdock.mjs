@@ -13,9 +13,11 @@ const DEFAULT_REF = 'v0.1'
 const VALID_STATUSES = new Set(['available', 'claimed', 'blocked', 'done', 'all'])
 const VALID_LOCALES = new Set(['zh-CN', 'en'])
 const VALID_PROMPT_MODES = new Set(['pure', 'cli'])
+const VALID_MODES = new Set(['full', 'headless'])
+const VALID_SNAPSHOT_OUTPUTS = new Set(['artifact', 'branch', 'both'])
 
 function printHelp() {
-  console.log(`TaskDock CLI v0.1.0
+  console.log(`TaskDock CLI v0.2.0
 
 Usage:
   taskdock init [options]
@@ -32,18 +34,22 @@ Commands:
   claim     Post a claim command to a GitHub issue via gh (or print fallback command)
 
 Init Options:
-  --repo <owner/repo>   GitHub repository slug (auto-detected from git remote if omitted)
-  --name <name>         Project display name (defaults to repo name)
-  --locale <zh-CN|en>   Default portal locale (default: zh-CN)
-  --accent <#RRGGBB>    Brand accent hex color (default: #2563EB)
-  --ref <git-ref>       TaskDock reusable workflow ref (default: ${DEFAULT_REF})
-  --dir <path>          Target directory (default: current directory)
-  --with-bug-triage     Also scaffold taskdock-bug-triage.yml and enable governance.bugTriage
-  --github              Bootstrap GitHub labels and Pages (build_type=workflow) via gh CLI
-  --seed-starter        Create a first structured 4-section [Task] issue via gh (alias: --seed-task)
-  --dry-run             Preview GitHub bootstrap commands without executing gh
-  -y, --yes             Skip interactive prompts and use defaults
-  -f, --force           Overwrite existing files
+  --repo <owner/repo>          GitHub repository slug (auto-detected from git remote if omitted)
+  --name <name>                Project display name (defaults to repo name)
+  --locale <zh-CN|en>          Default portal locale (default: zh-CN)
+  --accent <#RRGGBB>           Brand accent hex color (default: #2563EB, optional in headless mode)
+  --ref <git-ref>              TaskDock reusable workflow ref (default: ${DEFAULT_REF})
+  --dir <path>                 Target directory (default: current directory)
+  --headless                   Initialize in headless mode (reusable-snapshot.yml, preserves existing site/Pages)
+  --snapshot-output <mode>     Headless snapshot output: artifact (default) | branch | both
+  --with-bug-triage            Also scaffold taskdock-bug-triage.yml and enable governance.bugTriage
+  --with-pr-guard              Also scaffold taskdock-pr-guard.yml and enable governance.prGuard (warn mode)
+  --with-task-lint             Also scaffold taskdock-task-lint.yml and enable governance.taskLint (warn mode)
+  --github                     Bootstrap GitHub labels (and Pages in full mode) via gh CLI
+  --seed-starter               Create a first structured 4-section [Task] issue via gh (alias: --seed-task)
+  --dry-run                    Preview GitHub bootstrap commands without executing gh
+  -y, --yes                    Skip interactive prompts and use defaults
+  -f, --force                  Overwrite existing files
 
 Doctor Options:
   --dir <path>          Target repository directory (default: .)
@@ -92,6 +98,7 @@ const VALUE_OPTIONS = new Map([
   ['--status', 'status'],
   ['--mode', 'mode'],
   ['--cmd', 'cmd'],
+  ['--snapshot-output', 'snapshotOutput'],
 ])
 
 function parseArgs(argv) {
@@ -110,9 +117,13 @@ function parseArgs(argv) {
     status: 'available',
     mode: 'pure',
     cmd: '',
+    snapshotOutput: 'artifact',
     yes: false,
     force: false,
+    headless: false,
     withBugTriage: false,
+    withPrGuard: false,
+    withTaskLint: false,
     github: false,
     seedStarter: false,
     skipRemote: false,
@@ -136,8 +147,14 @@ function parseArgs(argv) {
       opts.yes = true
     } else if (token === '-f' || token === '--force') {
       opts.force = true
+    } else if (token === '--headless') {
+      opts.headless = true
     } else if (token === '--with-bug-triage') {
       opts.withBugTriage = true
+    } else if (token === '--with-pr-guard') {
+      opts.withPrGuard = true
+    } else if (token === '--with-task-lint') {
+      opts.withTaskLint = true
     } else if (token === '--github') {
       opts.github = true
     } else if (token === '--seed-starter' || token === '--seed-task') {
@@ -217,6 +234,13 @@ function readTaskdockConfig(baseDir) {
   const result = {
     path: ymlPath,
     schema: null,
+    mode: 'full',
+    snapshot: {
+      outputPath: '',
+      branch: 'taskdock-data',
+      publicUrl: '',
+      customWorkflow: '',
+    },
     hasProjectSection: false,
     name: '',
     locale: '',
@@ -238,6 +262,14 @@ function readTaskdockConfig(baseDir) {
     bugTriage: {
       enabled: false,
       targetLabel: '',
+    },
+    prGuard: {
+      enabled: false,
+      mode: 'warn',
+    },
+    taskLint: {
+      enabled: false,
+      mode: 'warn',
     },
     guideFiles: [],
     prTemplate: '',
@@ -272,6 +304,9 @@ function readTaskdockConfig(baseDir) {
       if (topSection === 'schema' && match) {
         const val = stripYamlScalar(match[2])
         if (val !== '') result.schema = val
+      } else if (topSection === 'mode' && match) {
+        const val = stripYamlScalar(match[2]).toLowerCase()
+        if (val !== '') result.mode = val
       } else if (topSection === 'project') {
         result.hasProjectSection = true
       }
@@ -354,6 +389,11 @@ function readTaskdockConfig(baseDir) {
         else if (key === 'locale' && val) result.locale = val
         else if (key === 'accentColor' && val) result.accentColor = val
         else if (key === 'basePath' && val) result.basePath = val
+      } else if (topSection === 'snapshot') {
+        if (key === 'outputPath' && val) result.snapshot.outputPath = val
+        else if (key === 'branch' && val) result.snapshot.branch = val
+        else if (key === 'publicUrl' && val) result.snapshot.publicUrl = val
+        else if (key === 'customWorkflow' && val) result.snapshot.customWorkflow = val
       } else if (topSection === 'governance') {
         if (key === 'remindAfterDays' && val !== '') result.remindAfterDays = val
         else if (key === 'releaseAfterDays' && val !== '') result.releaseAfterDays = val
@@ -369,6 +409,20 @@ function readTaskdockConfig(baseDir) {
           if (parsedBool !== null) result.bugTriage.enabled = parsedBool
         } else if (key === 'targetLabel' && val) {
           result.bugTriage.targetLabel = val
+        }
+      } else if (topSection === 'governance' && subSection === 'prGuard') {
+        if (key === 'enabled' && val !== '') {
+          const parsedBool = parseBoolScalar(val)
+          if (parsedBool !== null) result.prGuard.enabled = parsedBool
+        } else if (key === 'mode' && val) {
+          result.prGuard.mode = val.toLowerCase()
+        }
+      } else if (topSection === 'governance' && subSection === 'taskLint') {
+        if (key === 'enabled' && val !== '') {
+          const parsedBool = parseBoolScalar(val)
+          if (parsedBool !== null) result.taskLint.enabled = parsedBool
+        } else if (key === 'mode' && val) {
+          result.taskLint.mode = val.toLowerCase()
         }
       }
     }
@@ -391,6 +445,13 @@ function buildPagesDataUrl(repo, basePath = '') {
   return `https://${owner.toLowerCase()}.github.io${normalizedBase}data/community-data.json`
 }
 
+function buildRawBranchDataUrl(repo, branch = 'taskdock-data', outputPath = 'community-data.json') {
+  const parts = repo.split('/')
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return ''
+  const cleanPath = String(outputPath || 'community-data.json').replace(/^\/+/, '')
+  return `https://raw.githubusercontent.com/${repo}/${branch}/${cleanPath}`
+}
+
 function resolveDataSource(opts) {
   if (opts.source) {
     return {
@@ -400,13 +461,35 @@ function resolveDataSource(opts) {
   }
 
   const baseDir = path.resolve(opts.dir)
+  const cfg = readTaskdockConfig(baseDir)
+
+  if (cfg?.snapshot?.outputPath) {
+    const configuredLocal = path.join(baseDir, cfg.snapshot.outputPath)
+    if (fs.existsSync(configuredLocal)) {
+      return { source: configuredLocal, isUrl: false }
+    }
+  }
+
   const localPortalData = path.join(baseDir, 'portal', 'public', 'data', 'community-data.json')
   if (fs.existsSync(localPortalData)) {
     return { source: localPortalData, isUrl: false }
   }
 
-  const cfg = readTaskdockConfig(baseDir)
+  if (cfg?.snapshot?.publicUrl) {
+    return { source: cfg.snapshot.publicUrl, isUrl: true }
+  }
+
   if (cfg?.primaryRepo) {
+    if (cfg.mode === 'headless' && cfg.snapshot?.branch) {
+      const rawUrl = buildRawBranchDataUrl(
+        cfg.primaryRepo,
+        cfg.snapshot.branch,
+        cfg.snapshot.outputPath || 'community-data.json',
+      )
+      if (rawUrl) {
+        return { source: rawUrl, isUrl: true }
+      }
+    }
     const pagesUrl = buildPagesDataUrl(cfg.primaryRepo, cfg.basePath)
     if (pagesUrl) {
       return { source: pagesUrl, isUrl: true }
@@ -797,13 +880,23 @@ async function runClaim(opts) {
   }
 }
 
-const REQUIRED_WORKFLOWS = [
+const BASE_WORKFLOWS = [
   '.github/workflows/taskdock-claim.yml',
   '.github/workflows/taskdock-stale.yml',
   '.github/workflows/taskdock-reconcile.yml',
   '.github/workflows/taskdock-pr-hygiene.yml',
-  '.github/workflows/taskdock-portal.yml',
 ]
+
+function getRequiredWorkflows(cfg) {
+  if (cfg?.mode === 'headless') {
+    const customWf = cfg?.snapshot?.customWorkflow
+    if (customWf) {
+      return [...BASE_WORKFLOWS, customWf]
+    }
+    return [...BASE_WORKFLOWS, '.github/workflows/taskdock-snapshot.yml']
+  }
+  return [...BASE_WORKFLOWS, '.github/workflows/taskdock-portal.yml']
+}
 
 function shellQuote(value) {
   const str = String(value ?? '')
@@ -957,15 +1050,19 @@ function buildGitHubBootstrapCommands(repo, canonicalLabels, starterIssue) {
   return { labelCommands, pagesCreateCmd, pagesUpdateCmd, seedCommand }
 }
 
-function printGitHubPlan(prefix, repo, commands, starterIssue) {
+function printGitHubPlan(prefix, repo, commands, starterIssue, headless = false) {
   console.log(`\n${prefix} GitHub bootstrap commands for ${repo}:`)
   console.log('  # 1. Idempotently create/sync TaskDock labels:')
   for (const cmd of commands.labelCommands) {
     console.log(`  ${cmd}`)
   }
-  console.log('  # 2. Enable GitHub Pages with GitHub Actions workflow build type:')
-  console.log(`  ${commands.pagesCreateCmd}`)
-  console.log(`  #    (If Pages is already enabled, switch build_type via: ${commands.pagesUpdateCmd})`)
+  if (headless) {
+    console.log('  # 2. GitHub Pages setup skipped (mode: headless — existing site hosting preserved).')
+  } else {
+    console.log('  # 2. Enable GitHub Pages with GitHub Actions workflow build type:')
+    console.log(`  ${commands.pagesCreateCmd}`)
+    console.log(`  #    (If Pages is already enabled, switch build_type via: ${commands.pagesUpdateCmd})`)
+  }
   if (starterIssue && commands.seedCommand) {
     console.log('  # 3. Seed starter 4-section [Task] issue:')
     console.log(`  ${commands.seedCommand}`)
@@ -975,24 +1072,27 @@ function printGitHubPlan(prefix, repo, commands, starterIssue) {
   }
 }
 
-function runGitHubBootstrap({ repo, targetDir, locale, seedStarter, dryRun }) {
+function runGitHubBootstrap({ repo, targetDir, locale, seedStarter, dryRun, headless = false }) {
   const cfg = readTaskdockConfig(targetDir)
+  const isHeadless = Boolean(headless || cfg?.mode === 'headless')
   const canonicalLabels = collectCanonicalLabels(cfg)
   const starterIssue = seedStarter ? buildStarterIssue(repo, locale, canonicalLabels) : null
   const commands = buildGitHubBootstrapCommands(repo, canonicalLabels, starterIssue)
 
   if (dryRun) {
-    printGitHubPlan('[dry-run]', repo, commands, starterIssue)
+    printGitHubPlan('[dry-run]', repo, commands, starterIssue, isHeadless)
     console.log('[dry-run] No remote GitHub API calls were executed.')
     return { applied: false, dryRun: true }
   }
 
   if (!isGhAvailable()) {
     console.log('\nGitHub CLI (gh) is not installed or not in PATH. Skipping remote GitHub bootstrap.')
-    printGitHubPlan('[fallback]', repo, commands, starterIssue)
+    printGitHubPlan('[fallback]', repo, commands, starterIssue, isHeadless)
     console.log(`\nOr configure manually in GitHub Settings:`)
     console.log(`  Labels: https://github.com/${repo}/settings/labels`)
-    console.log(`  Pages:  https://github.com/${repo}/settings/pages (Source -> GitHub Actions)`)
+    if (!isHeadless) {
+      console.log(`  Pages:  https://github.com/${repo}/settings/pages (Source -> GitHub Actions)`)
+    }
     return { applied: false, dryRun: false, missingGh: true }
   }
 
@@ -1002,7 +1102,7 @@ function runGitHubBootstrap({ repo, targetDir, locale, seedStarter, dryRun }) {
   })
   if (authRes.error || authRes.status !== 0) {
     const details = (authRes.stderr || authRes.stdout || authRes.error?.message || '').trim()
-    printGitHubPlan('[fallback]', repo, commands, starterIssue)
+    printGitHubPlan('[fallback]', repo, commands, starterIssue, isHeadless)
     throw new Error(
       `GitHub CLI (gh) is not authenticated. Run "gh auth login" and retry.${details ? `\n${details}` : ''}`,
     )
@@ -1038,51 +1138,55 @@ function runGitHubBootstrap({ repo, targetDir, locale, seedStarter, dryRun }) {
     }
   }
 
-  // 2. Enable / configure GitHub Pages with build_type=workflow
-  const pagesGet = spawnSync('gh', ['api', `repos/${repo}/pages`], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  // 2. Enable / configure GitHub Pages with build_type=workflow (skipped in headless mode)
+  if (isHeadless) {
+    console.log('[skip]  GitHub Pages bootstrap skipped (mode: headless — existing site hosting preserved)')
+  } else {
+    const pagesGet = spawnSync('gh', ['api', `repos/${repo}/pages`], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
 
-  if (!pagesGet.error && pagesGet.status === 0) {
-    let existing = null
-    try {
-      existing = JSON.parse(pagesGet.stdout || '{}')
-    } catch {
-      existing = null
-    }
-    if (existing?.build_type === 'workflow') {
-      console.log(`[pages] already configured with build_type=workflow (${existing.html_url || repo})`)
+    if (!pagesGet.error && pagesGet.status === 0) {
+      let existing = null
+      try {
+        existing = JSON.parse(pagesGet.stdout || '{}')
+      } catch {
+        existing = null
+      }
+      if (existing?.build_type === 'workflow') {
+        console.log(`[pages] already configured with build_type=workflow (${existing.html_url || repo})`)
+      } else {
+        const pagesPut = spawnSync(
+          'gh',
+          ['api', `repos/${repo}/pages`, '-X', 'PUT', '-f', 'build_type=workflow'],
+          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+        )
+        if (!pagesPut.error && pagesPut.status === 0) {
+          console.log('[pages] updated GitHub Pages to build_type=workflow')
+        } else {
+          const errText = (pagesPut.stderr || pagesPut.error?.message || `exit ${pagesPut.status}`).trim()
+          console.error(`[warn]  Could not update GitHub Pages via API: ${errText}`)
+          console.error(
+            `        Recovery: open https://github.com/${repo}/settings/pages and set Source to "GitHub Actions".`,
+          )
+        }
+      }
     } else {
-      const pagesPut = spawnSync(
+      const pagesPost = spawnSync(
         'gh',
-        ['api', `repos/${repo}/pages`, '-X', 'PUT', '-f', 'build_type=workflow'],
+        ['api', `repos/${repo}/pages`, '-X', 'POST', '-f', 'build_type=workflow'],
         { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
       )
-      if (!pagesPut.error && pagesPut.status === 0) {
-        console.log('[pages] updated GitHub Pages to build_type=workflow')
+      if (!pagesPost.error && pagesPost.status === 0) {
+        console.log('[pages] enabled GitHub Pages with build_type=workflow')
       } else {
-        const errText = (pagesPut.stderr || pagesPut.error?.message || `exit ${pagesPut.status}`).trim()
-        console.error(`[warn]  Could not update GitHub Pages via API: ${errText}`)
+        const errText = (pagesPost.stderr || pagesPost.error?.message || `exit ${pagesPost.status}`).trim()
+        console.error(`[warn]  Could not enable GitHub Pages via API: ${errText}`)
         console.error(
           `        Recovery: open https://github.com/${repo}/settings/pages and set Source to "GitHub Actions".`,
         )
       }
-    }
-  } else {
-    const pagesPost = spawnSync(
-      'gh',
-      ['api', `repos/${repo}/pages`, '-X', 'POST', '-f', 'build_type=workflow'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-    )
-    if (!pagesPost.error && pagesPost.status === 0) {
-      console.log('[pages] enabled GitHub Pages with build_type=workflow')
-    } else {
-      const errText = (pagesPost.stderr || pagesPost.error?.message || `exit ${pagesPost.status}`).trim()
-      console.error(`[warn]  Could not enable GitHub Pages via API: ${errText}`)
-      console.error(
-        `        Recovery: open https://github.com/${repo}/settings/pages and set Source to "GitHub Actions".`,
-      )
     }
   }
 
@@ -1144,6 +1248,12 @@ function validateConfigBuiltin(cfg) {
   if (cfg.schema !== null && String(cfg.schema) !== '1') {
     errors.push(`Unsupported schema version "${cfg.schema}" (expected 1)`)
   }
+  if (cfg.mode && !VALID_MODES.has(cfg.mode)) {
+    errors.push(`Unsupported mode "${cfg.mode}" (expected "full" or "headless")`)
+  }
+  if (cfg.snapshot?.publicUrl && !/^https?:\/\//i.test(cfg.snapshot.publicUrl)) {
+    errors.push(`Invalid snapshot.publicUrl "${cfg.snapshot.publicUrl}" (expected http:// or https://)`)
+  }
   if (!cfg.hasProjectSection) {
     errors.push("Missing 'project' section")
   }
@@ -1185,7 +1295,28 @@ function validateSnapshotObject(data) {
   if (!Array.isArray(data.tasks)) {
     return 'Snapshot missing "tasks" array'
   }
+  if (data.metrics !== undefined && (typeof data.metrics !== 'object' || data.metrics === null)) {
+    return 'Snapshot "metrics" must be an object'
+  }
+  if (data.tracks !== undefined && !Array.isArray(data.tracks)) {
+    return 'Snapshot "tracks" must be an array'
+  }
+  if (data.contributors !== undefined && !Array.isArray(data.contributors)) {
+    return 'Snapshot "contributors" must be an array'
+  }
   return ''
+}
+
+function detectSnapshotWorkflowOutput(targetDir) {
+  const wfPath = path.join(targetDir, '.github', 'workflows', 'taskdock-snapshot.yml')
+  if (!fs.existsSync(wfPath)) return ''
+  try {
+    const text = fs.readFileSync(wfPath, 'utf8')
+    const m = text.match(/^\s*output:\s*["']?(artifact|branch|both)["']?/m)
+    return m ? m[1] : 'artifact'
+  } catch {
+    return ''
+  }
 }
 
 async function runDoctor(opts) {
@@ -1255,24 +1386,29 @@ async function runDoctor(opts) {
     }
   }
 
-  // 2. Verify required TaskDock workflows
-  const missingWorkflows = REQUIRED_WORKFLOWS.filter((rel) => !fs.existsSync(path.join(targetDir, rel)))
+  const repoMode = cfg?.mode === 'headless' ? 'headless' : 'full'
+
+  // 2. Verify required TaskDock workflows (mode-aware)
+  const requiredWorkflows = getRequiredWorkflows(cfg)
+  const missingWorkflows = requiredWorkflows.filter((rel) => !fs.existsSync(path.join(targetDir, rel)))
   if (missingWorkflows.length === 0) {
     addCheck(
       'workflows.required',
       'PASS',
-      `All ${REQUIRED_WORKFLOWS.length} required TaskDock workflows found`,
+      `All ${requiredWorkflows.length} required TaskDock workflows found (mode: ${repoMode})`,
     )
   } else {
     addCheck(
       'workflows.required',
       'FAIL',
       `Missing required workflow(s): ${missingWorkflows.join(', ')}`,
-      'Run "taskdock init" to generate missing .github/workflows/taskdock-*.yml files.',
+      repoMode === 'headless'
+        ? 'Run "taskdock init --headless" to generate missing .github/workflows/taskdock-*.yml files (or set snapshot.customWorkflow in taskdock.yml).'
+        : 'Run "taskdock init" to generate missing .github/workflows/taskdock-*.yml files.',
     )
   }
 
-  // 2b. Optional bug-triage workflow check when enabled in taskdock.yml
+  // 2b. Optional governance workflow checks when enabled in taskdock.yml
   if (cfg?.bugTriage?.enabled) {
     const bugTriageWf = '.github/workflows/taskdock-bug-triage.yml'
     if (fs.existsSync(path.join(targetDir, bugTriageWf))) {
@@ -1283,6 +1419,32 @@ async function runDoctor(opts) {
         'WARN',
         `governance.bugTriage.enabled is true but ${bugTriageWf} is missing`,
         'Run "taskdock init --with-bug-triage" to scaffold the bug triage caller workflow.',
+      )
+    }
+  }
+  if (cfg?.prGuard?.enabled) {
+    const prGuardWf = '.github/workflows/taskdock-pr-guard.yml'
+    if (fs.existsSync(path.join(targetDir, prGuardWf))) {
+      addCheck('workflows.prGuard', 'PASS', `${prGuardWf} found (governance.prGuard enabled, mode=${cfg.prGuard.mode})`)
+    } else {
+      addCheck(
+        'workflows.prGuard',
+        'WARN',
+        `governance.prGuard.enabled is true but ${prGuardWf} is missing`,
+        'Run "taskdock init --with-pr-guard" to scaffold the zero-checkout PR guard workflow.',
+      )
+    }
+  }
+  if (cfg?.taskLint?.enabled) {
+    const taskLintWf = '.github/workflows/taskdock-task-lint.yml'
+    if (fs.existsSync(path.join(targetDir, taskLintWf))) {
+      addCheck('workflows.taskLint', 'PASS', `${taskLintWf} found (governance.taskLint enabled, mode=${cfg.taskLint.mode})`)
+    } else {
+      addCheck(
+        'workflows.taskLint',
+        'WARN',
+        `governance.taskLint.enabled is true but ${taskLintWf} is missing`,
+        'Run "taskdock init --with-task-lint" to scaffold the agent-ready task lint workflow.',
       )
     }
   }
@@ -1365,14 +1527,17 @@ async function runDoctor(opts) {
 
   const resolvedRepo = opts.repo || cfg?.primaryRepo || gitRepo || ''
 
-  // 7. Local snapshot validation (if --source is a local path, or local portal build output exists)
+  // 7. Local snapshot validation (if --source is a local path, or configured/default local snapshot exists)
   const sourceIsUrl = Boolean(opts.source && /^https?:\/\//i.test(opts.source))
+  const configuredLocalData = cfg?.snapshot?.outputPath ? path.join(targetDir, cfg.snapshot.outputPath) : ''
   const localPortalData = path.join(targetDir, 'portal', 'public', 'data', 'community-data.json')
   const localSnapshotPath = opts.source && !sourceIsUrl
     ? path.resolve(opts.source)
-    : fs.existsSync(localPortalData)
-      ? localPortalData
-      : ''
+    : configuredLocalData && fs.existsSync(configuredLocalData)
+      ? configuredLocalData
+      : fs.existsSync(localPortalData)
+        ? localPortalData
+        : ''
 
   if (localSnapshotPath) {
     if (!fs.existsSync(localSnapshotPath)) {
@@ -1484,50 +1649,58 @@ async function runDoctor(opts) {
         addCheck('remote.labels', 'WARN', `Could not inspect labels on ${resolvedRepo}: ${errText}`)
       }
 
-      // 8b. Check GitHub Pages build_type=workflow
-      const pagesRes = spawnSync('gh', ['api', `repos/${resolvedRepo}/pages`], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-      if (!pagesRes.error && pagesRes.status === 0) {
-        try {
-          const pagesData = JSON.parse(pagesRes.stdout || '{}')
-          if (pagesData.build_type === 'workflow') {
+      // 8b. Check GitHub Pages build_type=workflow (skipped in headless mode)
+      if (repoMode === 'headless') {
+        addCheck(
+          'remote.pages',
+          'PASS',
+          'Skipped GitHub Pages build_type=workflow check (mode: headless — existing site hosting preserved)',
+        )
+      } else {
+        const pagesRes = spawnSync('gh', ['api', `repos/${resolvedRepo}/pages`], {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        if (!pagesRes.error && pagesRes.status === 0) {
+          try {
+            const pagesData = JSON.parse(pagesRes.stdout || '{}')
+            if (pagesData.build_type === 'workflow') {
+              addCheck(
+                'remote.pages',
+                'PASS',
+                `GitHub Pages enabled with build_type=workflow (${pagesData.html_url || resolvedRepo})`,
+              )
+            } else {
+              addCheck(
+                'remote.pages',
+                'FAIL',
+                `GitHub Pages build_type is "${pagesData.build_type || 'unknown'}", expected "workflow"`,
+                `Run "taskdock init --github --repo ${resolvedRepo}" or switch Settings -> Pages -> Source to "GitHub Actions".`,
+              )
+            }
+          } catch (err) {
             addCheck(
               'remote.pages',
-              'PASS',
-              `GitHub Pages enabled with build_type=workflow (${pagesData.html_url || resolvedRepo})`,
+              'WARN',
+              `Could not parse GitHub Pages API response: ${err instanceof Error ? err.message : String(err)}`,
+            )
+          }
+        } else {
+          const errText = (pagesRes.stderr || pagesRes.stdout || pagesRes.error?.message || '').trim()
+          if (/\b404\b|Not Found/i.test(errText)) {
+            addCheck(
+              'remote.pages',
+              'FAIL',
+              `GitHub Pages is not enabled on ${resolvedRepo}`,
+              `Run "taskdock init --github --repo ${resolvedRepo}" or enable GitHub Pages (GitHub Actions) in Settings -> Pages.`,
             )
           } else {
             addCheck(
               'remote.pages',
-              'FAIL',
-              `GitHub Pages build_type is "${pagesData.build_type || 'unknown'}", expected "workflow"`,
-              `Run "taskdock init --github --repo ${resolvedRepo}" or switch Settings -> Pages -> Source to "GitHub Actions".`,
+              'WARN',
+              `Could not verify GitHub Pages status on ${resolvedRepo}: ${errText.split(/\r?\n/)[0]}`,
             )
           }
-        } catch (err) {
-          addCheck(
-            'remote.pages',
-            'WARN',
-            `Could not parse GitHub Pages API response: ${err instanceof Error ? err.message : String(err)}`,
-          )
-        }
-      } else {
-        const errText = (pagesRes.stderr || pagesRes.stdout || pagesRes.error?.message || '').trim()
-        if (/\b404\b|Not Found/i.test(errText)) {
-          addCheck(
-            'remote.pages',
-            'FAIL',
-            `GitHub Pages is not enabled on ${resolvedRepo}`,
-            `Run "taskdock init --github --repo ${resolvedRepo}" or enable GitHub Pages (GitHub Actions) in Settings -> Pages.`,
-          )
-        } else {
-          addCheck(
-            'remote.pages',
-            'WARN',
-            `Could not verify GitHub Pages status on ${resolvedRepo}: ${errText.split(/\r?\n/)[0]}`,
-          )
         }
       }
     } else if (ghReady && !resolvedRepo) {
@@ -1540,11 +1713,24 @@ async function runDoctor(opts) {
     }
 
     // 8c. Probe live community-data.json schema v1 health
-    const snapshotUrl = sourceIsUrl
-      ? opts.source
-      : resolvedRepo
-        ? buildPagesDataUrl(resolvedRepo, cfg?.basePath || '')
-        : ''
+    const snapshotWfOutput = repoMode === 'headless' ? detectSnapshotWorkflowOutput(targetDir) : ''
+    let snapshotUrl = ''
+    if (sourceIsUrl) {
+      snapshotUrl = opts.source
+    } else if (cfg?.snapshot?.publicUrl) {
+      snapshotUrl = cfg.snapshot.publicUrl
+    } else if (repoMode === 'headless') {
+      if (resolvedRepo && (snapshotWfOutput === 'branch' || snapshotWfOutput === 'both')) {
+        snapshotUrl = buildRawBranchDataUrl(
+          resolvedRepo,
+          cfg?.snapshot?.branch || 'taskdock-data',
+          cfg?.snapshot?.outputPath || 'community-data.json',
+        )
+      }
+    } else if (resolvedRepo) {
+      snapshotUrl = buildPagesDataUrl(resolvedRepo, cfg?.basePath || '')
+    }
+
     if (snapshotUrl) {
       try {
         const res = await fetch(snapshotUrl, {
@@ -1556,7 +1742,9 @@ async function runDoctor(opts) {
             'remote.snapshot',
             'WARN',
             `Live community-data.json unreachable (HTTP ${res.status}) at ${snapshotUrl}`,
-            'Trigger the "TaskDock Portal" workflow after enabling GitHub Pages.',
+            repoMode === 'headless'
+              ? 'Run the "TaskDock Headless Snapshot" workflow or configure snapshot.publicUrl in taskdock.yml.'
+              : 'Trigger the "TaskDock Portal" workflow after enabling GitHub Pages.',
           )
         } else {
           let parsed
@@ -1591,6 +1779,12 @@ async function runDoctor(opts) {
           'Check network connectivity or run with --skip-remote.',
         )
       }
+    } else if (repoMode === 'headless') {
+      addCheck(
+        'remote.snapshot',
+        'PASS',
+        'Headless artifact-only snapshot mode (no public HTTP endpoint configured; pass --source <url|file> or set snapshot.publicUrl to probe)',
+      )
     }
   }
 
@@ -1606,6 +1800,7 @@ async function runDoctor(opts) {
       JSON.stringify(
         {
           ok,
+          mode: repoMode,
           targetDir,
           repo: resolvedRepo || null,
           skipRemote: opts.skipRemote,
@@ -1640,6 +1835,8 @@ function buildFiles(cfg) {
   const repoShort = cfg.repo.split('/')[1] || 'project'
   const basePath = `/${repoShort}/`
   const ref = cfg.ref
+  const isHeadless = Boolean(cfg.headless)
+  const snapshotOutput = cfg.snapshotOutput || 'artifact'
   const bugTriageYaml = cfg.withBugTriage
     ? `  bugTriage:
     enabled: true
@@ -1653,17 +1850,50 @@ function buildFiles(cfg) {
 `
     : ''
 
+  const prGuardYaml = cfg.withPrGuard
+    ? `  prGuard:
+    enabled: true
+    mode: warn
+    autoClose: false
+    exemptMaintainers: true
+`
+    : ''
+
+  const taskLintYaml = cfg.withTaskLint
+    ? `  taskLint:
+    enabled: true
+    mode: warn
+    checkEntryPaths: true
+    allowNewMarker: "(new)"
+`
+    : ''
+
+  const modeAndSnapshotYaml = isHeadless
+    ? `mode: headless
+
+snapshot:
+  outputPath: data/community-data.json
+  branch: taskdock-data
+  publicUrl: ""
+
+`
+    : ''
+
+  const portalStyleYaml = isHeadless
+    ? ''
+    : `  accentColor: "${cfg.accent}"
+  basePath: ${basePath}
+`
+
   const taskdockYml = `schema: 1
 
-project:
+${modeAndSnapshotYaml}project:
   name: "${cfg.name}"
   tagline:
     zh-CN: "AI 时代开源社区协作工作台"
     en: "AI-native open-source community workbench"
   locale: ${cfg.locale}
-  accentColor: "${cfg.accent}"
-  basePath: ${basePath}
-  repos:
+${portalStyleYaml}  repos:
     - ${cfg.repo}
   links:
     docs: https://github.com/${cfg.repo}#readme
@@ -1704,7 +1934,7 @@ governance:
       - "难度: 进阶"
     bug:
       - "bug"
-${bugTriageYaml}
+${bugTriageYaml}${prGuardYaml}${taskLintYaml}
 agent:
   guideFiles:
     - AGENTS.md
@@ -1920,16 +2150,93 @@ Every community task issue follows a 4-section Markdown format:
 4. Never commit \`.env\`, private keys, tokens, or personal files.
 `
 
+  const snapshotContentsPerm = snapshotOutput === 'artifact' ? 'read' : 'write'
+  const wfSnapshot = `name: TaskDock Headless Snapshot
+
+on:
+  issues:
+    types: [ opened, edited, closed, reopened, labeled, unlabeled, assigned, unassigned ]
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: ${snapshotContentsPerm}
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: taskdock-snapshot-\${{ github.repository }}
+  cancel-in-progress: ${snapshotOutput === 'artifact' ? 'true' : 'false'}
+
+jobs:
+  snapshot:
+    uses: kajimi16/taskdock/.github/workflows/reusable-snapshot.yml@${ref}
+    with:
+      taskdock_ref: ${ref}
+      output: ${snapshotOutput}
+      output_path: data/community-data.json
+      branch: taskdock-data
+    secrets: inherit
+`
+
+  const wfPrGuard = `name: TaskDock PR Guard
+
+on:
+  pull_request_target:
+    types: [ opened, edited, synchronize, reopened, ready_for_review, labeled, unlabeled ]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  guard:
+    uses: kajimi16/taskdock/.github/workflows/reusable-pr-guard.yml@${ref}
+    with:
+      config_path: taskdock.yml
+      taskdock_ref: ${ref}
+    secrets: inherit
+`
+
+  const wfTaskLint = `name: TaskDock Task Lint
+
+on:
+  issues:
+    types: [ opened, edited, labeled, reopened ]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  lint:
+    uses: kajimi16/taskdock/.github/workflows/reusable-task-lint.yml@${ref}
+    with:
+      config_path: taskdock.yml
+      taskdock_ref: ${ref}
+    secrets: inherit
+`
+
   const files = [
     ['taskdock.yml', taskdockYml],
     ['.github/workflows/taskdock-claim.yml', wfClaim],
     ['.github/workflows/taskdock-stale.yml', wfStale],
     ['.github/workflows/taskdock-reconcile.yml', wfReconcile],
     ['.github/workflows/taskdock-pr-hygiene.yml', wfHygiene],
-    ['.github/workflows/taskdock-portal.yml', wfPortal],
+    isHeadless
+      ? ['.github/workflows/taskdock-snapshot.yml', wfSnapshot]
+      : ['.github/workflows/taskdock-portal.yml', wfPortal],
   ]
   if (cfg.withBugTriage) {
     files.push(['.github/workflows/taskdock-bug-triage.yml', wfBugTriage])
+  }
+  if (cfg.withPrGuard) {
+    files.push(['.github/workflows/taskdock-pr-guard.yml', wfPrGuard])
+  }
+  if (cfg.withTaskLint) {
+    files.push(['.github/workflows/taskdock-task-lint.yml', wfTaskLint])
   }
   files.push(
     ['.github/ISSUE_TEMPLATE/taskdock-task.yml', issueTemplate],
@@ -1947,6 +2254,7 @@ async function runInit(opts) {
   let name = opts.name
   let locale = opts.locale || 'zh-CN'
   let accent = opts.accent
+  const snapshotOutput = (opts.snapshotOutput || 'artifact').toLowerCase()
 
   const interactive = !opts.yes && process.stdin.isTTY && (!opts.repo || !opts.name)
   if (interactive) {
@@ -1959,8 +2267,10 @@ async function runInit(opts) {
       name = nAns.trim() || defaultName
       const lAns = await rl.question(`Default locale (zh-CN / en) [${locale}]: `)
       locale = lAns.trim() || locale
-      const aAns = await rl.question(`Accent hex color [${accent}]: `)
-      accent = aAns.trim() || accent
+      if (!opts.headless) {
+        const aAns = await rl.question(`Accent hex color [${accent}]: `)
+        accent = aAns.trim() || accent
+      }
     } finally {
       rl.close()
     }
@@ -1975,8 +2285,11 @@ async function runInit(opts) {
   if (!VALID_LOCALES.has(locale)) {
     throw new Error(`Invalid --locale "${locale}", expected "zh-CN" or "en"`)
   }
-  if (!/^#[0-9a-fA-F]{6}$/.test(accent)) {
+  if (!opts.headless && !/^#[0-9a-fA-F]{6}$/.test(accent)) {
     throw new Error(`Invalid --accent "${accent}", expected #RRGGBB`)
+  }
+  if (!VALID_SNAPSHOT_OUTPUTS.has(snapshotOutput)) {
+    throw new Error(`Invalid --snapshot-output "${snapshotOutput}", expected artifact, branch, or both`)
   }
 
   const files = buildFiles({
@@ -1985,7 +2298,11 @@ async function runInit(opts) {
     locale,
     accent,
     ref: opts.ref,
+    headless: opts.headless,
+    snapshotOutput,
     withBugTriage: opts.withBugTriage,
+    withPrGuard: opts.withPrGuard,
+    withTaskLint: opts.withTaskLint,
   })
   for (const [relPath, content] of files) {
     const absPath = path.join(targetDir, relPath)
@@ -2006,13 +2323,17 @@ async function runInit(opts) {
       locale,
       seedStarter: opts.seedStarter,
       dryRun: opts.dryRun,
+      headless: opts.headless,
     })
   }
 
-  console.log(`\nTaskDock initialized in ${targetDir}`)
+  console.log(`\nTaskDock initialized (${opts.headless ? 'headless' : 'full'} mode) in ${targetDir}`)
   console.log('Next steps:')
   console.log('  1. Commit taskdock.yml, .github/*, and AGENTS.md to your default branch.')
-  if (githubResult?.applied) {
+  if (opts.headless) {
+    console.log('  2. Trigger "TaskDock Headless Snapshot" (or wire reusable-snapshot.yml into your existing site CI).')
+    console.log('  3. Run "taskdock doctor" to verify your headless governance & snapshot contract.')
+  } else if (githubResult?.applied) {
     console.log('  2. Push to trigger the "TaskDock Portal" workflow and publish your task board.')
     console.log('  3. Run "taskdock doctor" to verify end-to-end deployment health.')
   } else {

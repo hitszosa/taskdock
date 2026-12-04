@@ -47,13 +47,17 @@ taskdock init [options]
 - `--repo <owner/repo>`: GitHub repository slug (auto-detected from `git remote origin` if omitted).
 - `--name <name>`: Project display name (defaults to repository name).
 - `--locale <zh-CN|en>`: Default portal locale (default: `zh-CN`).
-- `--accent <#RRGGBB>`: Brand accent hex color (default: `#2563EB`).
+- `--accent <#RRGGBB>`: Brand accent hex color (default: `#2563EB`; optional in `--headless` mode).
 - `--ref <git-ref>`: Reusable workflow ref to pin (default: `v0.1`).
 - `--dir <path>`: Target directory (default: `.`).
+- `--headless`: Initialize in `mode: headless` (scaffolds `.github/workflows/taskdock-snapshot.yml` instead of `taskdock-portal.yml`, adds `snapshot:` config, and preserves existing custom websites / GitHub Pages settings).
+- `--snapshot-output <artifact|branch|both>`: Distribution mode for `taskdock-snapshot.yml` in headless mode (default: `artifact`).
 - `--with-bug-triage`: Also scaffold `.github/workflows/taskdock-bug-triage.yml` (referencing `reusable-bug-triage.yml@<ref>`) and enable `governance.bugTriage.enabled: true` in `taskdock.yml`.
+- `--with-pr-guard`: Also scaffold `.github/workflows/taskdock-pr-guard.yml` (zero-checkout `pull_request_target` Anti-Slop gate referencing `reusable-pr-guard.yml@<ref>`) and enable `governance.prGuard` in `warn` mode.
+- `--with-task-lint`: Also scaffold `.github/workflows/taskdock-task-lint.yml` (referencing `reusable-task-lint.yml@<ref>`) and enable `governance.taskLint` in `warn` mode.
 - `--github`: Bootstrap GitHub repository settings via `gh` CLI (or print exact fallback commands if `gh` is missing):
   - Idempotently creates/syncs canonical TaskDock labels (`status: available`, `status: claimed`, `status: blocked`, `good first issue`, `difficulty: advanced`, `bug`, plus `track:*` labels derived from `taskdock.yml`).
-  - Enables or updates GitHub Pages with `build_type=workflow` (`GitHub Actions`) via `gh api`.
+  - In `full` mode, enables or updates GitHub Pages with `build_type=workflow` (`GitHub Actions`) via `gh api`. In `--headless` mode, **skips GitHub Pages mutation** so existing site hosting is never overwritten.
 - `--seed-starter` (alias `--seed-task`): Creates an initial structured 4-section `[Task]` issue on GitHub (idempotently skipping if already created; implies `--github`).
 - `--dry-run`: Print the exact `gh` commands for `--github` / `--seed-starter` without executing any remote API calls.
 - `-y, --yes`: Skip interactive prompts and use defaults.
@@ -91,15 +95,15 @@ taskdock doctor [--dir <path>] [--skip-remote] [--repo <owner/repo>] [--source <
 ### Checks Performed
 - **Local checks (always run)**:
   - `taskdock.yml` presence & schema validation (calls `engine/config.py --check` when available, otherwise runs built-in structural validation).
-  - Required workflows in `.github/workflows/`: `taskdock-claim.yml`, `taskdock-stale.yml`, `taskdock-reconcile.yml`, `taskdock-pr-hygiene.yml`, `taskdock-portal.yml` (plus `taskdock-bug-triage.yml` if `governance.bugTriage.enabled: true`).
+  - Required workflows in `.github/workflows/`: `taskdock-claim.yml`, `taskdock-stale.yml`, `taskdock-reconcile.yml`, `taskdock-pr-hygiene.yml`, plus `taskdock-portal.yml` (in `mode: full`) or `taskdock-snapshot.yml` / `snapshot.customWorkflow` (in `mode: headless`). Optional enabled workflows (`taskdock-bug-triage.yml`, `taskdock-pr-guard.yml`, `taskdock-task-lint.yml`) are verified when enabled in `taskdock.yml`.
   - `.github/ISSUE_TEMPLATE/taskdock-task.yml`, PR template, and `AGENTS.md` (plus extra `agent.guideFiles`).
   - `git remote get-url origin` detection and match against `taskdock.yml`.
-  - Local `community-data.json` schema v1 check when present or passed via `--source <file>`.
+  - Local `community-data.json` schema v1 check (`snapshot.outputPath`, `portal/public/data/community-data.json`, or `--source <file>`).
 - **Remote checks (skipped with `--skip-remote` / `--offline`)**:
   - `gh auth status` authentication check.
   - Repository labels check against canonical labels derived from `taskdock.yml`.
-  - GitHub Pages `build_type: workflow` verification via `gh api repos/<owner>/<repo>/pages`.
-  - Live `community-data.json` HTTP probe and schema v1 validation.
+  - GitHub Pages `build_type: workflow` verification via `gh api repos/<owner>/<repo>/pages` (automatically skipped with `PASS` in `mode: headless`).
+  - Live `community-data.json` HTTP probe and schema v1 validation (resolving `--source`, `snapshot.publicUrl`, headless `taskdock-data` raw branch URL, or GitHub Pages URL).
 
 ### Examples
 ```sh

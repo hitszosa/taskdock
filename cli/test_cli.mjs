@@ -705,8 +705,94 @@ async function runTests() {
     assert.equal(pyDoctorFlagJson.ok, false)
     assert.ok(pyDoctorFlagJson.summary.fail >= 4)
 
+    // 12. Headless Mode + Anti-Slop CLI flags (Node & Python fallback parity)
+    const headlessNodeDir = path.join(tmpBase, 'headless-node')
+    const hlNodeOut = runCli([
+      'init',
+      '--repo',
+      'acme/custom-site',
+      '--name',
+      'CustomSite',
+      '--headless',
+      '--snapshot-output',
+      'branch',
+      '--with-pr-guard',
+      '--with-task-lint',
+      '--github',
+      '--dry-run',
+      '--dir',
+      headlessNodeDir,
+      '--yes',
+    ])
+    assert.ok(fs.existsSync(path.join(headlessNodeDir, '.github', 'workflows', 'taskdock-snapshot.yml')))
+    assert.ok(!fs.existsSync(path.join(headlessNodeDir, '.github', 'workflows', 'taskdock-portal.yml')))
+    assert.ok(fs.existsSync(path.join(headlessNodeDir, '.github', 'workflows', 'taskdock-pr-guard.yml')))
+    assert.ok(fs.existsSync(path.join(headlessNodeDir, '.github', 'workflows', 'taskdock-task-lint.yml')))
+    assert.match(hlNodeOut, /GitHub Pages setup skipped \(mode: headless/)
+    assert.ok(!hlNodeOut.includes('/pages -X POST'))
+
+    const hlCfgCheck = execFileSync(pythonExe, ['-B', configChecker, '--check', path.join(headlessNodeDir, 'taskdock.yml')], {
+      cwd: rootDir,
+      encoding: 'utf8',
+    })
+    assert.match(hlCfgCheck, /mode=headless/)
+
+    const hlDocNode = JSON.parse(runCli(['doctor', '--dir', headlessNodeDir, '--skip-remote', '--json']))
+    assert.equal(hlDocNode.ok, true)
+    assert.equal(hlDocNode.mode, 'headless')
+    assert.equal(hlDocNode.checks.find((c) => c.id === 'workflows.required')?.status, 'PASS')
+    assert.equal(hlDocNode.checks.find((c) => c.id === 'workflows.prGuard')?.status, 'PASS')
+    assert.equal(hlDocNode.checks.find((c) => c.id === 'workflows.taskLint')?.status, 'PASS')
+
+    // Headless artifact-only repo remote doctor (gh absent) does not fail on Pages or Snapshot
+    const headlessArtDir = path.join(tmpBase, 'headless-art')
+    runCli(['init', '--repo', 'acme/art-site', '--headless', '--dir', headlessArtDir, '--yes'])
+    const hlArtRemote = JSON.parse(
+      runCli(['doctor', '--dir', headlessArtDir, '--json'], { env: { ...process.env, PATH: '', Path: '' } }),
+    )
+    assert.equal(hlArtRemote.ok, true)
+    assert.equal(hlArtRemote.mode, 'headless')
+    assert.equal(hlArtRemote.checks.find((c) => c.id === 'remote.snapshot')?.status, 'PASS')
+
+    // Python fallback headless parity
+    const headlessPyDir = path.join(tmpBase, 'headless-py')
+    const hlPyOut = execFileSync(
+      pythonExe,
+      [
+        '-B',
+        pyInit,
+        '--repo',
+        'acme/py-headless',
+        '--headless',
+        '--snapshot-output',
+        'both',
+        '--with-pr-guard',
+        '--with-task-lint',
+        '--github',
+        '--dry-run',
+        '--dir',
+        headlessPyDir,
+        '--yes',
+      ],
+      { encoding: 'utf8' },
+    )
+    assert.ok(fs.existsSync(path.join(headlessPyDir, '.github', 'workflows', 'taskdock-snapshot.yml')))
+    assert.ok(!fs.existsSync(path.join(headlessPyDir, '.github', 'workflows', 'taskdock-portal.yml')))
+    assert.ok(fs.existsSync(path.join(headlessPyDir, '.github', 'workflows', 'taskdock-pr-guard.yml')))
+    assert.ok(fs.existsSync(path.join(headlessPyDir, '.github', 'workflows', 'taskdock-task-lint.yml')))
+    assert.match(hlPyOut, /GitHub Pages setup skipped \(mode: headless/)
+    const hlDocPy = JSON.parse(
+      execFileSync(pythonExe, ['-B', pyInit, 'doctor', '--dir', headlessPyDir, '--skip-remote', '--json'], {
+        encoding: 'utf8',
+      }),
+    )
+    assert.equal(hlDocPy.ok, true)
+    assert.equal(hlDocPy.mode, 'headless')
+    assert.equal(hlDocPy.checks.find((c) => c.id === 'workflows.prGuard')?.status, 'PASS')
+    assert.equal(hlDocPy.checks.find((c) => c.id === 'workflows.taskLint')?.status, 'PASS')
+
     console.log(
-      'cli_test: OK (init[bug-triage/github/seed/dry-run/fallback] + doctor[pass/warn/fail/json/http] + python fallback + list + prompt + claim)',
+      'cli_test: OK (init[full/headless/bug-triage/pr-guard/task-lint/github/seed] + doctor + python fallback + list + prompt + claim)',
     )
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true })
