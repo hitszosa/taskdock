@@ -113,7 +113,7 @@ export function App() {
           document.documentElement.style.setProperty('--accent', data.project.accentColor)
         }
         if (data.project?.name) {
-          document.title = `${data.project.name} · TaskDock`
+          document.title = data.project.name
         }
         try {
           const savedLocale = localStorage.getItem(LOCALE_STORE_ID)
