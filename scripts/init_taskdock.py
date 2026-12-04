@@ -1,15 +1,27 @@
 #!/usr/bin/env python3
-"""Zero-dependency Python 3 fallback initializer for TaskDock."""
+"""Zero-dependency Python 3 fallback CLI (init + GitHub bootstrap + doctor) for TaskDock."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
+from typing import Any
 
 DEFAULT_REF = "v0.1"
+VALID_LOCALES = {"zh-CN", "en"}
+REQUIRED_WORKFLOWS = [
+    ".github/workflows/taskdock-claim.yml",
+    ".github/workflows/taskdock-stale.yml",
+    ".github/workflows/taskdock-reconcile.yml",
+    ".github/workflows/taskdock-pr-hygiene.yml",
+    ".github/workflows/taskdock-portal.yml",
+]
 
 
 def detect_github_repo(target_dir: Path) -> str:
@@ -18,6 +30,8 @@ def detect_github_repo(target_dir: Path) -> str:
             ["git", "-C", str(target_dir), "remote", "get-url", "origin"],
             stderr=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         ).strip()
         match = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", out)
         return match.group(1) if match else ""
@@ -25,9 +39,1000 @@ def detect_github_repo(target_dir: Path) -> str:
         return ""
 
 
-def build_files(repo: str, name: str, locale: str, accent: str, ref: str) -> list[tuple[str, str]]:
+def strip_yaml_scalar(raw: str) -> str:
+    trimmed = raw.strip()
+    if not trimmed:
+        return ""
+    if (
+        (trimmed.startswith('"') and trimmed.endswith('"') and len(trimmed) >= 2)
+        or (trimmed.startswith("'") and trimmed.endswith("'") and len(trimmed) >= 2)
+    ):
+        return trimmed[1:-1]
+    return re.sub(r"\s+#.*$", "", trimmed).strip()
+
+
+def parse_bool_scalar(raw: str) -> bool | None:
+    low = str(raw or "").strip().lower()
+    if low in ("true", "yes", "1"):
+        return True
+    if low in ("false", "no", "0"):
+        return False
+    return None
+
+
+def read_taskdock_config(base_dir: Path) -> dict[str, Any] | None:
+    yml_path = base_dir / "taskdock.yml"
+    if not yml_path.is_file():
+        return None
+    text = yml_path.read_text(encoding="utf-8")
+    result: dict[str, Any] = {
+        "path": str(yml_path),
+        "schema": None,
+        "hasProjectSection": False,
+        "name": "",
+        "locale": "",
+        "accentColor": "",
+        "basePath": "",
+        "repos": [],
+        "primaryRepo": "",
+        "claimCommands": [],
+        "remindAfterDays": None,
+        "releaseAfterDays": None,
+        "labels": {
+            "available": [],
+            "claimed": [],
+            "blocked": [],
+            "goodFirst": [],
+            "advanced": [],
+            "bug": [],
+        },
+        "bugTriage": {
+            "enabled": False,
+            "targetLabel": "",
+        },
+        "guideFiles": [],
+        "prTemplate": "",
+        "tracks": [],
+    }
+
+    top_section = ""
+    sub_section = ""
+    sub_indent = -1
+    nested_section = ""
+    nested_indent = -1
+    current_track: dict[str, Any] | None = None
+    track_sub_section = ""
+    track_sub_indent = -1
+
+    for raw_line in text.splitlines():
+        trimmed = raw_line.strip()
+        if not trimmed or trimmed.startswith("#"):
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+
+        if indent == 0:
+            match = re.match(r"^([A-Za-z0-9_-]+)\s*:(.*)$", trimmed)
+            top_section = match.group(1) if match else ""
+            sub_section = ""
+            sub_indent = -1
+            nested_section = ""
+            nested_indent = -1
+            current_track = None
+            track_sub_section = ""
+            track_sub_indent = -1
+
+            if top_section == "schema" and match:
+                val = strip_yaml_scalar(match.group(2))
+                if val != "":
+                    result["schema"] = val
+            elif top_section == "project":
+                result["hasProjectSection"] = True
+            continue
+
+        if top_section == "tracks":
+            track_start = re.match(r"^-\s+key\s*:(.*)$", trimmed)
+            if track_start:
+                current_track = {"key": strip_yaml_scalar(track_start.group(1)), "labels": []}
+                result["tracks"].append(current_track)
+                track_sub_section = ""
+                track_sub_indent = -1
+                continue
+            if trimmed == "-":
+                current_track = {"key": "", "labels": []}
+                result["tracks"].append(current_track)
+                track_sub_section = ""
+                track_sub_indent = -1
+                continue
+            if current_track is not None:
+                if trimmed.startswith("- "):
+                    item = strip_yaml_scalar(trimmed[2:])
+                    if item and track_sub_section == "labels":
+                        current_track["labels"].append(item)
+                    continue
+                kv = re.match(r"^([A-Za-z0-9_-]+)\s*:(.*)$", trimmed)
+                if kv and (track_sub_indent == -1 or indent <= track_sub_indent):
+                    track_sub_section = kv.group(1)
+                    track_sub_indent = indent
+                    val = strip_yaml_scalar(kv.group(2))
+                    if track_sub_section == "key" and val:
+                        current_track["key"] = val
+            continue
+
+        if trimmed.startswith("- "):
+            item = strip_yaml_scalar(trimmed[2:])
+            if not item:
+                continue
+            if top_section == "project" and sub_section == "repos":
+                result["repos"].append(item)
+                if not result["primaryRepo"]:
+                    result["primaryRepo"] = item
+            elif top_section == "governance" and sub_section == "claimCommands":
+                result["claimCommands"].append(item)
+            elif (
+                top_section == "governance"
+                and sub_section == "labels"
+                and nested_section in result["labels"]
+            ):
+                result["labels"][nested_section].append(item)
+            elif top_section == "agent" and sub_section == "guideFiles":
+                result["guideFiles"].append(item)
+            continue
+
+        match = re.match(r"^([A-Za-z0-9_-]+)\s*:(.*)$", trimmed)
+        if not match:
+            continue
+        key = match.group(1)
+        val = strip_yaml_scalar(match.group(2))
+
+        if sub_indent == -1 or indent <= sub_indent:
+            sub_section = key
+            sub_indent = indent
+            nested_section = ""
+            nested_indent = -1
+
+            if top_section == "project":
+                if key == "name" and val:
+                    result["name"] = val
+                elif key == "locale" and val:
+                    result["locale"] = val
+                elif key == "accentColor" and val:
+                    result["accentColor"] = val
+                elif key == "basePath" and val:
+                    result["basePath"] = val
+            elif top_section == "governance":
+                if key == "remindAfterDays" and val != "":
+                    result["remindAfterDays"] = val
+                elif key == "releaseAfterDays" and val != "":
+                    result["releaseAfterDays"] = val
+            elif top_section == "agent":
+                if key == "prTemplate" and val:
+                    result["prTemplate"] = val
+        elif nested_indent == -1 or indent <= nested_indent:
+            nested_section = key
+            nested_indent = indent
+            if top_section == "governance" and sub_section == "bugTriage":
+                if key == "enabled" and val != "":
+                    parsed_bool = parse_bool_scalar(val)
+                    if parsed_bool is not None:
+                        result["bugTriage"]["enabled"] = parsed_bool
+                elif key == "targetLabel" and val:
+                    result["bugTriage"]["targetLabel"] = val
+
+    return result
+
+
+def build_pages_data_url(repo: str, base_path: str = "") -> str:
+    parts = repo.split("/")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return ""
+    owner, repo_name = parts
+    normalized = (base_path or "").strip()
+    if not normalized:
+        normalized = f"/{repo_name}/"
+    else:
+        if not normalized.startswith("/"):
+            normalized = "/" + normalized
+        if not normalized.endswith("/"):
+            normalized = normalized + "/"
+    return f"https://{owner.lower()}.github.io{normalized}data/community-data.json"
+
+
+def shell_quote(value: str) -> str:
+    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def collect_canonical_labels(cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
+    labels_cfg = (cfg or {}).get("labels") or {}
+    raw_list: list[dict[str, Any]] = [
+        {
+            "name": (labels_cfg.get("available") or ["status: available"])[0],
+            "color": "0E8A16",
+            "description": "Task is open and ready to claim",
+            "required": True,
+        },
+        {
+            "name": (labels_cfg.get("claimed") or ["status: claimed"])[0],
+            "color": "1D76DB",
+            "description": "Task is currently claimed by a contributor",
+            "required": True,
+        },
+        {
+            "name": (labels_cfg.get("blocked") or ["status: blocked"])[0],
+            "color": "D93F0B",
+            "description": "Task is blocked or needs discussion",
+            "required": True,
+        },
+        {
+            "name": (labels_cfg.get("goodFirst") or ["good first issue"])[0],
+            "color": "7057FF",
+            "description": "Beginner-friendly community task",
+            "required": False,
+        },
+        {
+            "name": (labels_cfg.get("advanced") or ["difficulty: advanced"])[0],
+            "color": "5319E7",
+            "description": "Advanced task requiring deeper codebase context",
+            "required": False,
+        },
+        {
+            "name": (labels_cfg.get("bug") or ["bug"])[0],
+            "color": "D73A4A",
+            "description": "Bug report tracked by TaskDock",
+            "required": False,
+        },
+    ]
+
+    tracks = (cfg or {}).get("tracks") or []
+    added_track = False
+    for track in tracks:
+        t_labels = track.get("labels") or []
+        if t_labels:
+            first_label = t_labels[0]
+            raw_list.append(
+                {
+                    "name": first_label,
+                    "color": "0075CA",
+                    "description": f"TaskDock track: {track.get('key') or first_label}",
+                    "required": False,
+                }
+            )
+            added_track = True
+    if not added_track:
+        raw_list.append(
+            {
+                "name": "track: core",
+                "color": "0075CA",
+                "description": "TaskDock track: core",
+                "required": False,
+            }
+        )
+
+    deduped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw_list:
+        norm = item["name"].strip().lower()
+        if not norm or norm in seen:
+            continue
+        seen.add(norm)
+        deduped.append(item)
+    return deduped
+
+
+def build_starter_issue(repo: str, locale: str, canonical_labels: list[dict[str, Any]]) -> dict[str, Any]:
+    available_label = canonical_labels[0]["name"] if canonical_labels else "status: available"
+    good_first_label = next(
+        (l["name"] for l in canonical_labels if l["name"].lower() == "good first issue"),
+        "good first issue",
+    )
+    track_label = next(
+        (l["name"] for l in canonical_labels if l["name"].lower().startswith("track:")),
+        "track: core",
+    )
+    labels = list(dict.fromkeys([available_label, good_first_label, track_label]))
+
+    if locale == "zh-CN":
+        return {
+            "title": "[Task] 完善 TaskDock 赛道配置与项目协作指南",
+            "labels": labels,
+            "body": f"""### Goal
+根据 {repo} 的实际代码结构，定制 `taskdock.yml` 中的项目简介、赛道（`tracks`）与路线图（`roadmap`），并补充 `AGENTS.md` 中的模块边界与本地验证命令。
+
+### Entry Files
+- `taskdock.yml`
+- `AGENTS.md`
+
+### Checklist
+- [ ] 更新 `taskdock.yml` 中的 `project.tagline`、`tracks` 与 `roadmap`
+- [ ] 在 `AGENTS.md` 中补充本仓库的目录结构与测试命令
+- [ ] 运行本地配置与环境体检命令确认全部通过
+
+### Verify Command
+```sh
+npx github:kajimi16/taskdock doctor --skip-remote
+```
+""",
+        }
+
+    return {
+        "title": "[Task] Customize TaskDock tracks and contributor guide",
+        "labels": labels,
+        "body": f"""### Goal
+Customize `taskdock.yml` (`project.tagline`, `tracks`, and `roadmap`) and `AGENTS.md` to match the real module boundaries and test commands of {repo}.
+
+### Entry Files
+- `taskdock.yml`
+- `AGENTS.md`
+
+### Checklist
+- [ ] Update `project.tagline`, `tracks`, and `roadmap` in `taskdock.yml`
+- [ ] Document repository layout and verification steps in `AGENTS.md`
+- [ ] Run local TaskDock doctor diagnostics and confirm all checks pass
+
+### Verify Command
+```sh
+npx github:kajimi16/taskdock doctor --skip-remote
+```
+""",
+    }
+
+
+def is_gh_available() -> bool:
+    try:
+        res = subprocess.run(["gh", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return res.returncode == 0
+    except OSError:
+        return False
+
+
+def run_gh(args: list[str]) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return subprocess.run(
+            ["gh", *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError:
+        return None
+
+
+def print_github_plan(
+    prefix: str,
+    repo: str,
+    canonical_labels: list[dict[str, Any]],
+    starter_issue: dict[str, Any] | None,
+) -> None:
+    print(f"\n{prefix} GitHub bootstrap commands for {repo}:")
+    print("  # 1. Idempotently create/sync TaskDock labels:")
+    for label in canonical_labels:
+        print(
+            f"  gh label create {shell_quote(label['name'])} --repo {repo} "
+            f"--color {label['color']} --description {shell_quote(label['description'])} --force"
+        )
+    print("  # 2. Enable GitHub Pages with GitHub Actions workflow build type:")
+    print(f"  gh api repos/{repo}/pages -X POST -f build_type=workflow")
+    print(
+        f"  #    (If Pages is already enabled, switch build_type via: "
+        f"gh api repos/{repo}/pages -X PUT -f build_type=workflow)"
+    )
+    if starter_issue:
+        label_flags = " ".join(f"--label {shell_quote(l)}" for l in starter_issue["labels"])
+        print("  # 3. Seed starter 4-section [Task] issue:")
+        print(
+            f"  gh issue create --repo {repo} --title {shell_quote(starter_issue['title'])} "
+            f"{label_flags} --body-file -"
+        )
+        print(f"  #    Title: {starter_issue['title']}")
+        print(f"  #    Labels: {', '.join(starter_issue['labels'])}")
+        print("  #    Sections: ### Goal, ### Entry Files, ### Checklist, ### Verify Command")
+
+
+def run_github_bootstrap(
+    repo: str,
+    target_dir: Path,
+    locale: str,
+    seed_starter: bool,
+    dry_run: bool,
+) -> tuple[bool, int]:
+    cfg = read_taskdock_config(target_dir)
+    canonical_labels = collect_canonical_labels(cfg)
+    starter_issue = build_starter_issue(repo, locale, canonical_labels) if seed_starter else None
+
+    if dry_run:
+        print_github_plan("[dry-run]", repo, canonical_labels, starter_issue)
+        print("[dry-run] No remote GitHub API calls were executed.")
+        return (False, 0)
+
+    if not is_gh_available():
+        print("\nGitHub CLI (gh) is not installed or not in PATH. Skipping remote GitHub bootstrap.")
+        print_github_plan("[fallback]", repo, canonical_labels, starter_issue)
+        print("\nOr configure manually in GitHub Settings:")
+        print(f"  Labels: https://github.com/{repo}/settings/labels")
+        print(f"  Pages:  https://github.com/{repo}/settings/pages (Source -> GitHub Actions)")
+        return (False, 0)
+
+    auth_res = run_gh(["auth", "status"])
+    if not auth_res or auth_res.returncode != 0:
+        details = ((auth_res.stderr or auth_res.stdout) if auth_res else "").strip()
+        print_github_plan("[fallback]", repo, canonical_labels, starter_issue)
+        print(
+            f"Error: GitHub CLI (gh) is not authenticated. Run 'gh auth login' and retry."
+            f"{chr(10) + details if details else ''}",
+            file=sys.stderr,
+        )
+        return (False, 1)
+
+    print(f"\nBootstrapping GitHub repository {repo} via gh...")
+
+    for label in canonical_labels:
+        res = run_gh(
+            [
+                "label",
+                "create",
+                label["name"],
+                "--repo",
+                repo,
+                "--color",
+                label["color"],
+                "--description",
+                label["description"],
+                "--force",
+            ]
+        )
+        if not res or res.returncode != 0:
+            err_text = (res.stderr if res else "failed to execute gh").strip()
+            print(f"[warn]  label \"{label['name']}\": {err_text}", file=sys.stderr)
+        else:
+            print(f"[label] synced \"{label['name']}\" (#{label['color']})")
+
+    pages_get = run_gh(["api", f"repos/{repo}/pages"])
+    if pages_get and pages_get.returncode == 0:
+        try:
+            existing = json.loads(pages_get.stdout or "{}")
+        except json.JSONDecodeError:
+            existing = {}
+        if existing.get("build_type") == "workflow":
+            print(
+                f"[pages] already configured with build_type=workflow "
+                f"({existing.get('html_url') or repo})"
+            )
+        else:
+            pages_put = run_gh(["api", f"repos/{repo}/pages", "-X", "PUT", "-f", "build_type=workflow"])
+            if pages_put and pages_put.returncode == 0:
+                print("[pages] updated GitHub Pages to build_type=workflow")
+            else:
+                err_text = (pages_put.stderr if pages_put else "failed to execute gh").strip()
+                print(f"[warn]  Could not update GitHub Pages via API: {err_text}", file=sys.stderr)
+                print(
+                    f"        Recovery: open https://github.com/{repo}/settings/pages "
+                    'and set Source to "GitHub Actions".',
+                    file=sys.stderr,
+                )
+    else:
+        pages_post = run_gh(["api", f"repos/{repo}/pages", "-X", "POST", "-f", "build_type=workflow"])
+        if pages_post and pages_post.returncode == 0:
+            print("[pages] enabled GitHub Pages with build_type=workflow")
+        else:
+            err_text = (pages_post.stderr if pages_post else "failed to execute gh").strip()
+            print(f"[warn]  Could not enable GitHub Pages via API: {err_text}", file=sys.stderr)
+            print(
+                f"        Recovery: open https://github.com/{repo}/settings/pages "
+                'and set Source to "GitHub Actions".',
+                file=sys.stderr,
+            )
+
+    if starter_issue:
+        existing_issue = None
+        list_res = run_gh(
+            ["issue", "list", "--repo", repo, "--state", "all", "--limit", "50", "--json", "number,title"]
+        )
+        if list_res and list_res.returncode == 0:
+            try:
+                issues = json.loads(list_res.stdout or "[]")
+                if isinstance(issues, list):
+                    existing_issue = next(
+                        (
+                            item
+                            for item in issues
+                            if str(item.get("title", "")).strip().lower()
+                            == starter_issue["title"].lower()
+                        ),
+                        None,
+                    )
+            except json.JSONDecodeError:
+                existing_issue = None
+
+        if existing_issue:
+            print(
+                f"[skip]  Starter task already exists "
+                f"(#{existing_issue.get('number')}: {existing_issue.get('title')})"
+            )
+        else:
+            create_args = ["issue", "create", "--repo", repo, "--title", starter_issue["title"]]
+            for lbl in starter_issue["labels"]:
+                create_args.extend(["--label", lbl])
+            create_args.extend(["--body", starter_issue["body"]])
+            seed_res = run_gh(create_args)
+            if seed_res and seed_res.returncode == 0:
+                print(f"[seed]  Created starter task: {(seed_res.stdout or '').strip() or starter_issue['title']}")
+            else:
+                err_text = (seed_res.stderr if seed_res else "failed to execute gh").strip()
+                print(f"[warn]  Could not create starter task: {err_text}", file=sys.stderr)
+
+    return (True, 0)
+
+
+def validate_config_builtin(cfg: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    if cfg.get("schema") is not None and str(cfg.get("schema")) != "1":
+        errors.append(f"Unsupported schema version \"{cfg.get('schema')}\" (expected 1)")
+    if not cfg.get("hasProjectSection"):
+        errors.append("Missing 'project' section")
+    repos = cfg.get("repos") or []
+    if not repos:
+        errors.append("'project.repos' must contain at least one 'owner/repo' entry")
+    else:
+        for slug in repos:
+            if not re.fullmatch(r"[\w.-]+/[\w.-]+", slug):
+                errors.append(f'Invalid repository slug in project.repos: "{slug}"')
+    locale = cfg.get("locale") or ""
+    if locale and locale not in VALID_LOCALES:
+        errors.append(f'Unsupported project.locale "{locale}" (expected "zh-CN" or "en")')
+    accent = cfg.get("accentColor") or ""
+    if accent and not re.fullmatch(r"#[0-9A-Fa-f]{6}", accent):
+        errors.append(f'Invalid project.accentColor "{accent}" (expected #RRGGBB)')
+    if cfg.get("remindAfterDays") is not None or cfg.get("releaseAfterDays") is not None:
+        try:
+            remind = int(cfg["remindAfterDays"]) if cfg.get("remindAfterDays") is not None else 7
+            release = int(cfg["releaseAfterDays"]) if cfg.get("releaseAfterDays") is not None else 10
+            if remind < 1 or release <= remind:
+                errors.append(
+                    "governance.releaseAfterDays must be strictly greater than remindAfterDays (>= 1)"
+                )
+        except ValueError:
+            errors.append(
+                "governance.remindAfterDays and releaseAfterDays must be integers"
+            )
+    return errors
+
+
+def validate_snapshot_object(data: Any) -> str:
+    if not isinstance(data, dict):
+        return "Snapshot root must be a JSON object"
+    if data.get("schema") != 1:
+        return f'Unsupported snapshot schema "{data.get("schema")}" (expected 1)'
+    if not isinstance(data.get("project"), dict):
+        return 'Snapshot missing "project" metadata object'
+    if not isinstance(data.get("tasks"), list):
+        return 'Snapshot missing "tasks" array'
+    return ""
+
+
+def run_doctor(
+    target_dir: Path,
+    skip_remote: bool,
+    repo_override: str,
+    source_override: str,
+    as_json: bool,
+) -> int:
+    if repo_override and not re.match(r"^[^/\s]+/[^/\s]+$", repo_override):
+        print(f"Error: Invalid --repo '{repo_override}', expected 'owner/repo'", file=sys.stderr)
+        return 1
+
+    checks: list[dict[str, str]] = []
+
+    def add_check(check_id: str, status: str, message: str, hint: str = "") -> None:
+        entry = {"id": check_id, "status": status, "message": message}
+        if hint:
+            entry["hint"] = hint
+        checks.append(entry)
+
+    # 1. Validate taskdock.yml
+    config_path = target_dir / "taskdock.yml"
+    cfg: dict[str, Any] | None = None
+    if not config_path.is_file():
+        add_check(
+            "config.file",
+            "FAIL",
+            "taskdock.yml not found",
+            'Run "taskdock init" to scaffold taskdock.yml and workflows.',
+        )
+    else:
+        cfg = read_taskdock_config(target_dir)
+        engine_cfg = target_dir / "engine" / "config.py"
+        if engine_cfg.is_file():
+            res = subprocess.run(
+                [sys.executable, "-B", str(engine_cfg), "--check", str(config_path)],
+                cwd=str(target_dir),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if res.returncode == 0:
+                add_check(
+                    "config.schema",
+                    "PASS",
+                    f"taskdock.yml validated via engine/config.py ({(res.stdout or 'OK').strip()})",
+                )
+            else:
+                err_msg = (res.stderr or res.stdout or f"exit {res.returncode}").strip()
+                add_check(
+                    "config.schema",
+                    "FAIL",
+                    f"taskdock.yml failed validation: {err_msg}",
+                    "Fix taskdock.yml syntax or required fields (project.repos, locale, accentColor).",
+                )
+        else:
+            errors = validate_config_builtin(cfg or {})
+            if not errors:
+                add_check(
+                    "config.schema",
+                    "PASS",
+                    f"taskdock.yml is valid (repo={(cfg or {}).get('primaryRepo')}, tracks={len((cfg or {}).get('tracks') or [])})",
+                )
+            else:
+                add_check(
+                    "config.schema",
+                    "FAIL",
+                    f"taskdock.yml invalid: {'; '.join(errors)}",
+                    "Fix the reported fields in taskdock.yml.",
+                )
+
+    # 2. Verify required TaskDock workflows
+    missing_workflows = [rel for rel in REQUIRED_WORKFLOWS if not (target_dir / rel).is_file()]
+    if not missing_workflows:
+        add_check(
+            "workflows.required",
+            "PASS",
+            f"All {len(REQUIRED_WORKFLOWS)} required TaskDock workflows found",
+        )
+    else:
+        add_check(
+            "workflows.required",
+            "FAIL",
+            f"Missing required workflow(s): {', '.join(missing_workflows)}",
+            'Run "taskdock init" to generate missing .github/workflows/taskdock-*.yml files.',
+        )
+
+    # 2b. Optional bug triage workflow check
+    if cfg and cfg.get("bugTriage", {}).get("enabled"):
+        bug_wf = ".github/workflows/taskdock-bug-triage.yml"
+        if (target_dir / bug_wf).is_file():
+            add_check("workflows.bugTriage", "PASS", f"{bug_wf} found (governance.bugTriage enabled)")
+        else:
+            add_check(
+                "workflows.bugTriage",
+                "WARN",
+                f"governance.bugTriage.enabled is true but {bug_wf} is missing",
+                'Run "taskdock init --with-bug-triage" to scaffold the bug triage caller workflow.',
+            )
+
+    # 3. Verify Issue template
+    issue_tpl = ".github/ISSUE_TEMPLATE/taskdock-task.yml"
+    if (target_dir / issue_tpl).is_file():
+        add_check("templates.issue", "PASS", f"{issue_tpl} found")
+    else:
+        add_check(
+            "templates.issue",
+            "FAIL",
+            f"Missing {issue_tpl}",
+            'Run "taskdock init" to scaffold the structured 4-section TaskDock issue template.',
+        )
+
+    # 4. Verify PR template
+    pr_tpl = (cfg or {}).get("prTemplate") or ".github/pull_request_template.md"
+    if (target_dir / pr_tpl).is_file():
+        add_check("templates.pr", "PASS", f"{pr_tpl} found")
+    else:
+        add_check(
+            "templates.pr",
+            "WARN",
+            f"PR template not found: {pr_tpl}",
+            'Run "taskdock init" to create .github/pull_request_template.md.',
+        )
+
+    # 5. Verify AGENTS.md & extra guide files
+    if not (target_dir / "AGENTS.md").is_file():
+        add_check(
+            "agent.guides",
+            "FAIL",
+            "Missing AGENTS.md",
+            'Run "taskdock init" to create AGENTS.md for contributor and AI agent instructions.',
+        )
+    else:
+        extra_guides = [g for g in ((cfg or {}).get("guideFiles") or []) if g != "AGENTS.md"]
+        missing_extra = [g for g in extra_guides if not (target_dir / g).is_file()]
+        if missing_extra:
+            add_check(
+                "agent.guides",
+                "WARN",
+                f"AGENTS.md found, but extra agent.guideFiles missing: {', '.join(missing_extra)}",
+                "Create the listed guide files or remove them from agent.guideFiles in taskdock.yml.",
+            )
+        else:
+            add_check(
+                "agent.guides",
+                "PASS",
+                f"Agent guide file(s) found: {', '.join(['AGENTS.md', *extra_guides])}",
+            )
+
+    # 6. Verify git remote origin
+    git_repo = detect_github_repo(target_dir)
+    if git_repo:
+        cfg_repos = (cfg or {}).get("repos") or []
+        if cfg_repos and not any(r.lower() == git_repo.lower() for r in cfg_repos):
+            add_check(
+                "git.remote",
+                "WARN",
+                f"git origin ({git_repo}) is not listed in taskdock.yml project.repos ({', '.join(cfg_repos)})",
+                "Ensure project.repos in taskdock.yml matches your GitHub repository slug.",
+            )
+        else:
+            add_check("git.remote", "PASS", f"git origin remote points to GitHub repo {git_repo}")
+    else:
+        add_check(
+            "git.remote",
+            "WARN",
+            'No GitHub "origin" git remote detected',
+            "Add a GitHub origin remote (git remote add origin https://github.com/<owner>/<repo>.git) or pass --repo.",
+        )
+
+    resolved_repo = repo_override or (cfg or {}).get("primaryRepo") or git_repo or ""
+
+    # 7. Local snapshot validation
+    source_is_url = bool(source_override and re.match(r"^https?://", source_override, re.IGNORECASE))
+    local_portal_data = target_dir / "portal" / "public" / "data" / "community-data.json"
+    local_snapshot: Path | None = None
+    if source_override and not source_is_url:
+        local_snapshot = Path(source_override).resolve()
+    elif local_portal_data.is_file():
+        local_snapshot = local_portal_data
+
+    if local_snapshot is not None:
+        if not local_snapshot.is_file():
+            add_check("snapshot.local", "FAIL", f"Local snapshot file not found: {local_snapshot}")
+        else:
+            try:
+                parsed = json.loads(local_snapshot.read_text(encoding="utf-8"))
+                err = validate_snapshot_object(parsed)
+                if err:
+                    add_check("snapshot.local", "FAIL", f"Invalid local snapshot ({local_snapshot}): {err}")
+                else:
+                    add_check(
+                        "snapshot.local",
+                        "PASS",
+                        f"Local community-data.json schema v1 valid ({len(parsed['tasks'])} tasks)",
+                    )
+            except Exception as exc:
+                add_check("snapshot.local", "FAIL", f"Invalid JSON in {local_snapshot}: {exc}")
+
+    # 8. Remote checks (unless --skip-remote / --offline)
+    if not skip_remote:
+        gh_ready = False
+        if not is_gh_available():
+            add_check(
+                "remote.ghAuth",
+                "WARN",
+                "GitHub CLI (gh) is not installed or not in PATH; skipping remote label & Pages checks",
+                "Install GitHub CLI (https://cli.github.com/) or run with --skip-remote.",
+            )
+        else:
+            auth_res = run_gh(["auth", "status"])
+            if auth_res and auth_res.returncode == 0:
+                gh_ready = True
+                add_check("remote.ghAuth", "PASS", "GitHub CLI (gh) is authenticated")
+            else:
+                err_text = ((auth_res.stderr or auth_res.stdout) if auth_res else "").strip()
+                first_line = err_text.splitlines()[0] if err_text else ""
+                add_check(
+                    "remote.ghAuth",
+                    "FAIL",
+                    f"GitHub CLI (gh) is not authenticated{': ' + first_line if first_line else ''}",
+                    'Run "gh auth login" to authenticate.',
+                )
+
+        if gh_ready and resolved_repo:
+            labels_res = run_gh(
+                ["label", "list", "--repo", resolved_repo, "--limit", "200", "--json", "name"]
+            )
+            if labels_res and labels_res.returncode == 0:
+                try:
+                    existing = json.loads(labels_res.stdout or "[]")
+                    existing_set = {
+                        str(l.get("name", "")).lower() for l in existing if isinstance(l, dict)
+                    }
+                    canonical = collect_canonical_labels(cfg)
+                    missing_req = [
+                        l["name"]
+                        for l in canonical
+                        if l["required"] and l["name"].lower() not in existing_set
+                    ]
+                    missing_opt = [
+                        l["name"]
+                        for l in canonical
+                        if not l["required"] and l["name"].lower() not in existing_set
+                    ]
+                    if missing_req:
+                        all_missing = [*missing_req, *missing_opt]
+                        add_check(
+                            "remote.labels",
+                            "FAIL",
+                            f"Missing required TaskDock labels on {resolved_repo}: {', '.join(all_missing)}",
+                            f'Run "taskdock init --github --repo {resolved_repo}" to sync canonical labels.',
+                        )
+                    elif missing_opt:
+                        add_check(
+                            "remote.labels",
+                            "WARN",
+                            f"Core status labels present on {resolved_repo}, missing recommended label(s): {', '.join(missing_opt)}",
+                            f'Run "taskdock init --github --repo {resolved_repo}" to sync all labels.',
+                        )
+                    else:
+                        add_check(
+                            "remote.labels",
+                            "PASS",
+                            f"All {len(canonical)} canonical TaskDock labels exist on {resolved_repo}",
+                        )
+                except Exception as exc:
+                    add_check(
+                        "remote.labels",
+                        "WARN",
+                        f"Could not parse labels response for {resolved_repo}: {exc}",
+                    )
+            else:
+                err_text = (labels_res.stderr if labels_res else "gh failed").strip()
+                add_check("remote.labels", "WARN", f"Could not inspect labels on {resolved_repo}: {err_text}")
+
+            pages_res = run_gh(["api", f"repos/{resolved_repo}/pages"])
+            if pages_res and pages_res.returncode == 0:
+                try:
+                    pages_data = json.loads(pages_res.stdout or "{}")
+                    if pages_data.get("build_type") == "workflow":
+                        add_check(
+                            "remote.pages",
+                            "PASS",
+                            f"GitHub Pages enabled with build_type=workflow ({pages_data.get('html_url') or resolved_repo})",
+                        )
+                    else:
+                        add_check(
+                            "remote.pages",
+                            "FAIL",
+                            f"GitHub Pages build_type is \"{pages_data.get('build_type') or 'unknown'}\", expected \"workflow\"",
+                            f'Run "taskdock init --github --repo {resolved_repo}" or switch Settings -> Pages -> Source to "GitHub Actions".',
+                        )
+                except Exception as exc:
+                    add_check("remote.pages", "WARN", f"Could not parse GitHub Pages API response: {exc}")
+            else:
+                err_text = ((pages_res.stderr or pages_res.stdout) if pages_res else "").strip()
+                if re.search(r"\b404\b|Not Found", err_text, re.IGNORECASE):
+                    add_check(
+                        "remote.pages",
+                        "FAIL",
+                        f"GitHub Pages is not enabled on {resolved_repo}",
+                        f'Run "taskdock init --github --repo {resolved_repo}" or enable GitHub Pages (GitHub Actions) in Settings -> Pages.',
+                    )
+                else:
+                    first_line = err_text.splitlines()[0] if err_text else "gh api error"
+                    add_check(
+                        "remote.pages",
+                        "WARN",
+                        f"Could not verify GitHub Pages status on {resolved_repo}: {first_line}",
+                    )
+        elif gh_ready and not resolved_repo:
+            add_check(
+                "remote.repo",
+                "WARN",
+                "Could not determine repository slug for remote GitHub checks",
+                "Pass --repo <owner/repo> or configure project.repos in taskdock.yml.",
+            )
+
+        snapshot_url = (
+            source_override
+            if source_is_url
+            else (build_pages_data_url(resolved_repo, (cfg or {}).get("basePath", "")) if resolved_repo else "")
+        )
+        if snapshot_url:
+            try:
+                req = urllib.request.Request(snapshot_url, headers={"Accept": "application/json"})
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    body = resp.read().decode("utf-8", errors="replace")
+                try:
+                    parsed = json.loads(body)
+                except json.JSONDecodeError as exc:
+                    add_check("remote.snapshot", "FAIL", f"Invalid JSON at {snapshot_url}: {exc}")
+                    parsed = None
+                if parsed is not None:
+                    err = validate_snapshot_object(parsed)
+                    if err:
+                        add_check(
+                            "remote.snapshot",
+                            "FAIL",
+                            f"Invalid community-data.json at {snapshot_url}: {err}",
+                        )
+                    else:
+                        add_check(
+                            "remote.snapshot",
+                            "PASS",
+                            f"Live community-data.json schema v1 healthy ({len(parsed['tasks'])} tasks) at {snapshot_url}",
+                        )
+            except urllib.error.HTTPError as exc:
+                add_check(
+                    "remote.snapshot",
+                    "WARN",
+                    f"Live community-data.json unreachable (HTTP {exc.code}) at {snapshot_url}",
+                    'Trigger the "TaskDock Portal" workflow after enabling GitHub Pages.',
+                )
+            except Exception as exc:
+                add_check(
+                    "remote.snapshot",
+                    "WARN",
+                    f"Could not fetch live community-data.json at {snapshot_url}: {exc}",
+                    "Check network connectivity or run with --skip-remote.",
+                )
+
+    summary = {
+        "pass": sum(1 for c in checks if c["status"] == "PASS"),
+        "warn": sum(1 for c in checks if c["status"] == "WARN"),
+        "fail": sum(1 for c in checks if c["status"] == "FAIL"),
+    }
+    ok = summary["fail"] == 0
+
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "ok": ok,
+                    "targetDir": str(target_dir),
+                    "repo": resolved_repo or None,
+                    "skipRemote": skip_remote,
+                    "summary": summary,
+                    "checks": checks,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    else:
+        suffix = ", remote checks skipped" if skip_remote else ""
+        print(f"TaskDock Doctor ({target_dir}{suffix})\n")
+        for check in checks:
+            print(f"[{check['status']}] {check['id']}: {check['message']}")
+            if check.get("hint"):
+                print(f"       hint: {check['hint']}")
+        print(
+            f"\nSummary: {summary['pass']} passed, {summary['warn']} warning(s), {summary['fail']} failed."
+        )
+
+    return 0 if ok else 1
+
+
+def build_files(
+    repo: str,
+    name: str,
+    locale: str,
+    accent: str,
+    ref: str,
+    with_bug_triage: bool = False,
+) -> list[tuple[str, str]]:
     repo_short = repo.split("/")[1] if "/" in repo else "project"
     base_path = f"/{repo_short}/"
+    bug_triage_yaml = (
+        """  bugTriage:
+    enabled: true
+    triggerLabels:
+      - "bug"
+    triageCommands:
+      - /triage
+      - /转任务
+    targetLabel: "status: available"
+    includeInPortal: true
+"""
+        if with_bug_triage
+        else ""
+    )
 
     taskdock_yml = f"""schema: 1
 
@@ -80,7 +1085,7 @@ governance:
       - "难度: 进阶"
     bug:
       - "bug"
-
+{bug_triage_yaml}
 agent:
   guideFiles:
     - AGENTS.md
@@ -216,6 +1221,25 @@ jobs:
     secrets: inherit
 """
 
+    wf_bug_triage = f"""name: TaskDock Bug Triage
+
+on:
+  issues:
+    types: [ opened, labeled ]
+  issue_comment:
+    types: [ created ]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  bug-triage:
+    uses: kajimi16/taskdock/.github/workflows/reusable-bug-triage.yml@{ref}
+    with:
+      config_path: taskdock.yml
+"""
+
     issue_template = """name: "[Task] Community Task"
 description: "Create a structured AI-friendly community task tracked by TaskDock"
 title: "[Task] "
@@ -277,34 +1301,94 @@ Every community task issue follows a 4-section Markdown format:
 4. Never commit `.env`, private keys, tokens, or personal files.
 """
 
-    return [
+    files: list[tuple[str, str]] = [
         ("taskdock.yml", taskdock_yml),
         (".github/workflows/taskdock-claim.yml", wf_claim),
         (".github/workflows/taskdock-stale.yml", wf_stale),
         (".github/workflows/taskdock-reconcile.yml", wf_reconcile),
         (".github/workflows/taskdock-pr-hygiene.yml", wf_hygiene),
         (".github/workflows/taskdock-portal.yml", wf_portal),
-        (".github/ISSUE_TEMPLATE/taskdock-task.yml", issue_template),
-        (".github/pull_request_template.md", pr_template),
-        ("AGENTS.md", agents_md),
     ]
+    if with_bug_triage:
+        files.append((".github/workflows/taskdock-bug-triage.yml", wf_bug_triage))
+    files.extend(
+        [
+            (".github/ISSUE_TEMPLATE/taskdock-task.yml", issue_template),
+            (".github/pull_request_template.md", pr_template),
+            ("AGENTS.md", agents_md),
+        ]
+    )
+    return files
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Initialize TaskDock in a repository.")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    subcommand = ""
+    if raw_args and raw_args[0] in ("init", "doctor"):
+        subcommand = raw_args.pop(0)
+
+    parser = argparse.ArgumentParser(
+        description="Initialize TaskDock in a repository or run doctor diagnostics."
+    )
+    parser.add_argument("--doctor", action="store_true", help="Run TaskDock doctor diagnostics")
     parser.add_argument("--repo", default="", help="GitHub owner/repo slug")
     parser.add_argument("--name", default="", help="Project display name")
     parser.add_argument("--locale", default="zh-CN", choices=["zh-CN", "en"], help="Default locale")
     parser.add_argument("--accent", default="#2563EB", help="Accent hex color (#RRGGBB)")
     parser.add_argument("--ref", default=DEFAULT_REF, help="TaskDock workflow ref")
     parser.add_argument("--dir", default=".", help="Target directory")
+    parser.add_argument(
+        "--with-bug-triage",
+        action="store_true",
+        help="Also scaffold taskdock-bug-triage.yml and enable governance.bugTriage",
+    )
+    parser.add_argument(
+        "--github",
+        action="store_true",
+        help="Bootstrap GitHub labels and Pages (build_type=workflow) via gh CLI",
+    )
+    parser.add_argument(
+        "--seed-starter",
+        "--seed-task",
+        dest="seed_starter",
+        action="store_true",
+        help="Seed a first structured 4-section [Task] issue via gh",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview GitHub bootstrap commands without executing gh",
+    )
+    parser.add_argument(
+        "--skip-remote",
+        "--offline",
+        dest="skip_remote",
+        action="store_true",
+        help="Skip remote gh / GitHub API / live snapshot checks in doctor mode",
+    )
+    parser.add_argument("--source", default="", help="Override community-data.json URL or file for doctor")
+    parser.add_argument("--json", action="store_true", help="Output doctor diagnostics as JSON")
     parser.add_argument("-y", "--yes", action="store_true", help="Non-interactive mode")
     parser.add_argument("-f", "--force", action="store_true", help="Overwrite existing files")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_args)
 
     target_dir = Path(args.dir).resolve()
-    target_dir.mkdir(parents=True, exist_ok=True)
 
+    if subcommand == "doctor" or args.doctor:
+        return run_doctor(
+            target_dir=target_dir,
+            skip_remote=args.skip_remote,
+            repo_override=args.repo,
+            source_override=args.source,
+            as_json=args.json,
+        )
+
+    target_dir.mkdir(parents=True, exist_ok=True)
     repo = args.repo or detect_github_repo(target_dir) or "owner/project"
     if not re.match(r"^[^/\s]+/[^/\s]+$", repo):
         print(f"Error: Invalid --repo '{repo}', expected 'owner/repo'", file=sys.stderr)
@@ -314,7 +1398,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     name = args.name or repo.split("/")[1]
-    for rel_path, content in build_files(repo, name, args.locale, args.accent, args.ref):
+    for rel_path, content in build_files(
+        repo, name, args.locale, args.accent, args.ref, with_bug_triage=args.with_bug_triage
+    ):
         out_path = target_dir / rel_path
         if out_path.exists() and not args.force:
             print(f"[skip]  {rel_path} (already exists; pass --force to overwrite)")
@@ -322,6 +1408,17 @@ def main(argv: list[str] | None = None) -> int:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(content, encoding="utf-8")
         print(f"[write] {rel_path}")
+
+    if args.github or args.seed_starter:
+        _, rc = run_github_bootstrap(
+            repo=repo,
+            target_dir=target_dir,
+            locale=args.locale,
+            seed_starter=args.seed_starter,
+            dry_run=args.dry_run,
+        )
+        if rc != 0:
+            return rc
 
     print(f"\nTaskDock initialized in {target_dir}")
     return 0

@@ -446,8 +446,267 @@ async function runTests() {
     assert.notEqual(badMode.status, 0)
     assert.match(badMode.stderr, /Invalid --mode/)
 
+    // 7. Test `init --with-bug-triage` (Node CLI + engine/config.py validation)
+    const triageOutDir = path.join(tmpBase, 'triage-repo')
+    runCli([
+      'init',
+      '--repo',
+      'acme/triage-app',
+      '--name',
+      'TriageApp',
+      '--locale',
+      'en',
+      '--ref',
+      'v0.2',
+      '--with-bug-triage',
+      '--dir',
+      triageOutDir,
+      '--yes',
+    ])
+    const triageWfPath = path.join(triageOutDir, '.github', 'workflows', 'taskdock-bug-triage.yml')
+    assert.ok(fs.existsSync(triageWfPath), 'Missing taskdock-bug-triage.yml with --with-bug-triage')
+    const triageWfText = fs.readFileSync(triageWfPath, 'utf8')
+    assert.match(triageWfText, /reusable-bug-triage\.yml@v0\.2/)
+    const triageYmlText = fs.readFileSync(path.join(triageOutDir, 'taskdock.yml'), 'utf8')
+    assert.match(triageYmlText, /bugTriage:\s*\r?\n\s+enabled:\s*true/)
+    const triageCheckOut = execFileSync('python', ['-B', configChecker, '--check', path.join(triageOutDir, 'taskdock.yml')], {
+      cwd: rootDir,
+      encoding: 'utf8',
+    })
+    assert.match(triageCheckOut, /TriageApp/)
+
+    // 8. Test `init --github --dry-run` + `--seed-starter` / `--seed-task` + missing `gh` fallback
+    const bootOutDir = path.join(tmpBase, 'boot-repo')
+    const bootDryOut = runCli([
+      'init',
+      '--repo',
+      'acme/boot-app',
+      '--locale',
+      'en',
+      '--dir',
+      bootOutDir,
+      '--github',
+      '--seed-starter',
+      '--dry-run',
+      '--yes',
+    ])
+    assert.match(bootDryOut, /\[dry-run\] GitHub bootstrap commands for acme\/boot-app/)
+    for (const label of [
+      'status: available',
+      'status: claimed',
+      'status: blocked',
+      'good first issue',
+      'difficulty: advanced',
+      'bug',
+      'track: core',
+    ]) {
+      assert.ok(
+        bootDryOut.includes(`gh label create "${label}" --repo acme/boot-app`),
+        `Expected label command for ${label} in dry-run output`,
+      )
+    }
+    assert.match(bootDryOut, /gh api repos\/acme\/boot-app\/pages -X POST -f build_type=workflow/)
+    assert.match(bootDryOut, /gh issue create --repo acme\/boot-app/)
+    assert.match(bootDryOut, /### Goal, ### Entry Files, ### Checklist, ### Verify Command/)
+    assert.match(bootDryOut, /No remote GitHub API calls were executed/)
+
+    // Alias `--seed-task`
+    const bootAliasOut = runCli([
+      'init',
+      '--repo',
+      'acme/boot-app',
+      '--dir',
+      bootOutDir,
+      '--github',
+      '--seed-task',
+      '--dry-run',
+      '--yes',
+    ])
+    assert.match(bootAliasOut, /gh issue create --repo acme\/boot-app/)
+
+    // Missing `gh` fallback for `init --github`
+    const bootNoGhRes = runCliRaw(
+      ['init', '--repo', 'acme/boot-app', '--dir', bootOutDir, '--github', '--yes'],
+      { env: { ...process.env, PATH: '', Path: '' } },
+    )
+    assert.equal(bootNoGhRes.status, 0, `Expected exit 0 when gh missing, stderr: ${bootNoGhRes.stderr}`)
+    assert.match(bootNoGhRes.stdout, /GitHub CLI \(gh\) is not installed or not in PATH/)
+    assert.match(bootNoGhRes.stdout, /https:\/\/github\.com\/acme\/boot-app\/settings\/pages/)
+
+    // 9. Test `taskdock doctor --skip-remote` / `--offline` (passing, git remote, bug-triage warn, failing, invalid config)
+    const doctorPassOut = runCli(['doctor', '--dir', nodeOut, '--skip-remote'])
+    assert.match(doctorPassOut, /\[PASS\] config\.schema:/)
+    assert.match(doctorPassOut, /\[PASS\] workflows\.required:/)
+    assert.match(doctorPassOut, /\[PASS\] templates\.issue:/)
+    assert.match(doctorPassOut, /\[PASS\] agent\.guides:/)
+    assert.match(doctorPassOut, /0 failed\./)
+
+    const doctorPassJson = JSON.parse(runCli(['doctor', '--dir', nodeOut, '--offline', '--json']))
+    assert.equal(doctorPassJson.ok, true)
+    assert.equal(doctorPassJson.skipRemote, true)
+    assert.equal(doctorPassJson.summary.fail, 0)
+    assert.equal(doctorPassJson.repo, 'acme/demo-app')
+
+    // With matching git remote origin -> git.remote check becomes PASS
+    execFileSync('git', ['init', '-q', nodeOut], { stdio: 'ignore' })
+    execFileSync('git', ['-C', nodeOut, 'remote', 'add', 'origin', 'https://github.com/acme/demo-app.git'], {
+      stdio: 'ignore',
+    })
+    const doctorGitJson = JSON.parse(runCli(['doctor', '--dir', nodeOut, '--skip-remote', '--json']))
+    const gitCheck = doctorGitJson.checks.find((c) => c.id === 'git.remote')
+    assert.equal(gitCheck?.status, 'PASS')
+
+    // Bug triage enabled: PASS when workflow exists, WARN when workflow removed
+    const triageDocPass = JSON.parse(runCli(['doctor', '--dir', triageOutDir, '--skip-remote', '--json']))
+    assert.equal(triageDocPass.ok, true)
+    assert.equal(triageDocPass.checks.find((c) => c.id === 'workflows.bugTriage')?.status, 'PASS')
+    fs.unlinkSync(triageWfPath)
+    const triageDocWarn = JSON.parse(runCli(['doctor', '--dir', triageOutDir, '--skip-remote', '--json']))
+    assert.equal(triageDocWarn.ok, true)
+    assert.equal(triageDocWarn.checks.find((c) => c.id === 'workflows.bugTriage')?.status, 'WARN')
+
+    // Failing repo (empty dir)
+    const emptyRepoDir = path.join(tmpBase, 'empty-repo')
+    fs.mkdirSync(emptyRepoDir, { recursive: true })
+    const doctorFailRes = runCliRaw(['doctor', '--dir', emptyRepoDir, '--skip-remote'])
+    assert.equal(doctorFailRes.status, 1)
+    assert.match(doctorFailRes.stdout, /\[FAIL\] config\.file:/)
+    assert.match(doctorFailRes.stdout, /\[FAIL\] workflows\.required:/)
+    assert.match(doctorFailRes.stdout, /\[FAIL\] templates\.issue:/)
+    assert.match(doctorFailRes.stdout, /\[FAIL\] agent\.guides:/)
+    assert.match(doctorFailRes.stdout, /hint:/)
+
+    const doctorFailJsonRes = runCliRaw(['doctor', '--dir', emptyRepoDir, '--skip-remote', '--json'])
+    assert.equal(doctorFailJsonRes.status, 1)
+    const doctorFailJson = JSON.parse(doctorFailJsonRes.stdout)
+    assert.equal(doctorFailJson.ok, false)
+    assert.ok(doctorFailJson.summary.fail >= 4)
+
+    // Invalid taskdock.yml schema triggers FAIL on config.schema
+    const badCfgDir = path.join(tmpBase, 'bad-cfg-repo')
+    fs.mkdirSync(badCfgDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(badCfgDir, 'taskdock.yml'),
+      'schema: 1\nproject:\n  name: Bad\n  accentColor: "not-a-hex"\n',
+      'utf8',
+    )
+    const badCfgRes = runCliRaw(['doctor', '--dir', badCfgDir, '--skip-remote', '--json'])
+    assert.equal(badCfgRes.status, 1)
+    const badCfgJson = JSON.parse(badCfgRes.stdout)
+    assert.equal(badCfgJson.checks.find((c) => c.id === 'config.schema')?.status, 'FAIL')
+
+    // 10. Doctor live snapshot schema v1 probe via loopback HTTP server (offline, gh absent)
+    let serveBrokenSchema = false
+    const doctorServer = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      if (serveBrokenSchema) {
+        res.end(JSON.stringify({ schema: 2, project: {}, tasks: [] }))
+      } else {
+        res.end(JSON.stringify(fixture))
+      }
+    })
+    await new Promise((resolve) => doctorServer.listen(0, '127.0.0.1', resolve))
+    try {
+      const addr = doctorServer.address()
+      const probeUrl = `http://127.0.0.1:${addr.port}/data/community-data.json`
+      const { stdout: probeOkOut } = await execFileAsync(
+        process.execPath,
+        [cliBin, 'doctor', '--dir', nodeOut, '--source', probeUrl, '--json'],
+        { encoding: 'utf8', env: { ...process.env, PATH: '', Path: '' } },
+      )
+      const probeOkJson = JSON.parse(probeOkOut)
+      assert.equal(probeOkJson.ok, true)
+      assert.equal(probeOkJson.checks.find((c) => c.id === 'remote.snapshot')?.status, 'PASS')
+
+      serveBrokenSchema = true
+      let probeFailCode = 0
+      let probeFailStdout = ''
+      try {
+        await execFileAsync(
+          process.execPath,
+          [cliBin, 'doctor', '--dir', nodeOut, '--source', probeUrl, '--json'],
+          { encoding: 'utf8', env: { ...process.env, PATH: '', Path: '' } },
+        )
+      } catch (err) {
+        probeFailCode = err.code
+        probeFailStdout = err.stdout || ''
+      }
+      assert.equal(probeFailCode, 1)
+      const probeFailJson = JSON.parse(probeFailStdout)
+      assert.equal(probeFailJson.ok, false)
+      assert.equal(probeFailJson.checks.find((c) => c.id === 'remote.snapshot')?.status, 'FAIL')
+    } finally {
+      await new Promise((resolve) => doctorServer.close(resolve))
+    }
+
+    // 11. Python fallback parity (`--with-bug-triage`, `--github --seed-starter --dry-run`, missing `gh`, `doctor` & `--doctor`)
+    const pythonExe = execFileSync('python', ['-c', 'import sys; print(sys.executable)'], {
+      encoding: 'utf8',
+    }).trim()
+
+    const pyTriageDir = path.join(tmpBase, 'py-triage-repo')
+    const pyBootOut = execFileSync(
+      pythonExe,
+      [
+        '-B',
+        pyInit,
+        '--repo',
+        'acme/py-boot',
+        '--name',
+        'PyBoot',
+        '--locale',
+        'en',
+        '--with-bug-triage',
+        '--github',
+        '--seed-starter',
+        '--dry-run',
+        '--dir',
+        pyTriageDir,
+        '--yes',
+      ],
+      { encoding: 'utf8' },
+    )
+    assert.ok(fs.existsSync(path.join(pyTriageDir, '.github', 'workflows', 'taskdock-bug-triage.yml')))
+    assert.match(pyBootOut, /\[dry-run\] GitHub bootstrap commands for acme\/py-boot/)
+    assert.match(pyBootOut, /gh label create "status: available" --repo acme\/py-boot/)
+    assert.match(pyBootOut, /gh api repos\/acme\/py-boot\/pages -X POST -f build_type=workflow/)
+    assert.match(pyBootOut, /gh issue create --repo acme\/py-boot/)
+
+    const pyTriageCheck = execFileSync(pythonExe, ['-B', configChecker, '--check', path.join(pyTriageDir, 'taskdock.yml')], {
+      cwd: rootDir,
+      encoding: 'utf8',
+    })
+    assert.match(pyTriageCheck, /PyBoot/)
+
+    const pyNoGhRes = spawnSync(
+      pythonExe,
+      ['-B', pyInit, '--repo', 'acme/py-boot', '--dir', pyTriageDir, '--github', '--yes'],
+      { encoding: 'utf8', env: { ...process.env, PATH: '', Path: '' } },
+    )
+    assert.equal(pyNoGhRes.status, 0, `Python missing gh should exit 0, stderr: ${pyNoGhRes.stderr}`)
+    assert.match(pyNoGhRes.stdout, /GitHub CLI \(gh\) is not installed or not in PATH/)
+
+    const pyDoctorPass = JSON.parse(
+      execFileSync(pythonExe, ['-B', pyInit, 'doctor', '--dir', pyTriageDir, '--skip-remote', '--json'], {
+        encoding: 'utf8',
+      }),
+    )
+    assert.equal(pyDoctorPass.ok, true)
+    assert.equal(pyDoctorPass.summary.fail, 0)
+    assert.equal(pyDoctorPass.checks.find((c) => c.id === 'workflows.bugTriage')?.status, 'PASS')
+
+    const pyDoctorFlagFail = spawnSync(
+      pythonExe,
+      ['-B', pyInit, '--doctor', '--dir', emptyRepoDir, '--offline', '--json'],
+      { encoding: 'utf8' },
+    )
+    assert.equal(pyDoctorFlagFail.status, 1)
+    const pyDoctorFlagJson = JSON.parse(pyDoctorFlagFail.stdout)
+    assert.equal(pyDoctorFlagJson.ok, false)
+    assert.ok(pyDoctorFlagJson.summary.fail >= 4)
+
     console.log(
-      'cli_test: OK (init + python fallback + list[table/filters/json/http/auto-resolve] + prompt[zh-CN/en/pure/cli/bug] + claim[dry-run/fallback])',
+      'cli_test: OK (init[bug-triage/github/seed/dry-run/fallback] + doctor[pass/warn/fail/json/http] + python fallback + list + prompt + claim)',
     )
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true })
