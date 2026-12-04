@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -16,11 +17,12 @@ if __package__ in (None, ""):
 
 from engine.config import load_config
 from engine.github_client import DEFAULT_MAX_PAGES, GitHubClient, resolve_token
+from engine.schema_check import validate_snapshot
 
 DEFAULT_OUTPUT = os.path.join("portal", "public", "data", "community-data.json")
 
 _LINKED_TASK_RE = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+"
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+"
     r"(?:(?:https://github\.com/(?P<url_repo>[\w.-]+/[\w.-]+)/issues/)"
     r"|(?:(?P<short_repo>[\w.-]+/[\w.-]+)?#))(?P<number>\d+)\b",
     re.IGNORECASE,
@@ -28,42 +30,56 @@ _LINKED_TASK_RE = re.compile(
 
 # 4-section human-readable Markdown headings (supports zh-CN and English)
 _GOAL_HEADINGS = ("背景与目标", "任务背景与目标", "背景", "目标", "goal", "background", "objective", "context")
-_ENTRY_HEADINGS = ("推荐入口", "推荐入口文件", "入口文件", "files", "entry files", "entrypoints", "entries")
+_ENTRY_HEADINGS = ("推荐入口", "推荐入口文件", "入口文件", "涉及范围与入口文件", "files", "entry files", "entrypoints", "entries")
 _CHECKLIST_HEADINGS = ("验收标准", "验收清单", "完成定义", "checklist", "acceptance criteria", "definition of done", "dod")
-_VERIFY_HEADINGS = ("验证命令", "本地验证命令", "测试命令", "verify", "verification", "test command", "commands")
+_VERIFY_HEADINGS = ("验证命令", "本地验证命令", "本地验证方式", "测试命令", "verify", "verification", "test command", "commands")
+
+_NO_RESPONSE_RE = re.compile(r"^\s*_No response_\s*$", re.IGNORECASE)
 
 
 def api_get(repo: str, path: str, token: Optional[str]) -> Any:
-    client = GitHubClient(token="" if token is None else token, user_agent="taskdock-generator/0.1")
+    client = GitHubClient(token="" if token is None else token, user_agent="taskdock-generator/0.2")
     return client.get(client.repo_path(repo, path))
+
+
+def _strip_no_response(text: str) -> str:
+    cleaned_lines = [ln for ln in (text or "").splitlines() if not _NO_RESPONSE_RE.match(ln)]
+    return "\n".join(cleaned_lines).strip()
 
 
 def parse_sections(body: str) -> Dict[str, str]:
     """Extract normalized 4 sections from a Markdown issue body."""
     sections: Dict[str, List[str]] = {"goal": [], "entries": [], "checklist": [], "verify": []}
     current: Optional[str] = None
+    in_code_fence = False
     for raw in (body or "").splitlines():
         line = raw.strip()
-        heading_match = re.match(r"^#{1,4}\s+(.+?)\s*$", line)
-        if heading_match:
-            title = heading_match.group(1).strip().rstrip("：:").lower()
-            if any(k in title for k in _GOAL_HEADINGS):
-                current = "goal"
-                continue
-            if any(k in title for k in _ENTRY_HEADINGS):
-                current = "entries"
-                continue
-            if any(k in title for k in _CHECKLIST_HEADINGS):
-                current = "checklist"
-                continue
-            if any(k in title for k in _VERIFY_HEADINGS):
-                current = "verify"
-                continue
-            current = None
+        if line.startswith("```"):
+            in_code_fence = not in_code_fence
+            if current:
+                sections[current].append(raw)
             continue
+        if not in_code_fence:
+            heading_match = re.match(r"^#{1,4}\s+(.+?)\s*$", line)
+            if heading_match:
+                title = heading_match.group(1).strip().rstrip("：:").lower()
+                if any(k in title for k in _GOAL_HEADINGS):
+                    current = "goal"
+                    continue
+                if any(k in title for k in _ENTRY_HEADINGS):
+                    current = "entries"
+                    continue
+                if any(k in title for k in _CHECKLIST_HEADINGS):
+                    current = "checklist"
+                    continue
+                if any(k in title for k in _VERIFY_HEADINGS):
+                    current = "verify"
+                    continue
+                current = None
+                continue
         if current:
             sections[current].append(raw)
-    return {k: "\n".join(v).strip() for k, v in sections.items()}
+    return {k: _strip_no_response("\n".join(v)) for k, v in sections.items()}
 
 
 def missing_sections(body: str) -> List[str]:
@@ -72,6 +88,7 @@ def missing_sections(body: str) -> List[str]:
     missing: List[str] = []
     for key in ("goal", "entries", "checklist", "verify"):
         cleaned = re.sub(r"<!--.*?-->", "", parsed.get(key, ""), flags=re.S).strip()
+        cleaned = _strip_no_response(cleaned)
         if not cleaned:
             missing.append(key)
     return missing
@@ -81,7 +98,7 @@ def parse_entries(raw: str) -> List[str]:
     entries: List[str] = []
     for line in (raw or "").splitlines():
         cleaned = re.sub(r"^[-*•]\s*", "", line.strip())
-        if not cleaned or cleaned.startswith("<!--"):
+        if not cleaned or cleaned.startswith("<!--") or _NO_RESPONSE_RE.match(cleaned):
             continue
         cleaned = re.sub(r"^`([^`]+)`$", r"\1", cleaned)
         entries.append(cleaned)
@@ -92,13 +109,13 @@ def parse_checklist(raw: str) -> List[str]:
     items: List[str] = []
     for line in (raw or "").splitlines():
         cleaned = re.sub(r"^[-*•]\s*(\[[ xX]\])?\s*", "", line.strip())
-        if cleaned and not cleaned.startswith("<!--"):
+        if cleaned and not cleaned.startswith("<!--") and not _NO_RESPONSE_RE.match(cleaned):
             items.append(cleaned)
     return items
 
 
 def parse_verify_cmd(raw: str) -> str:
-    text = (raw or "").strip()
+    text = _strip_no_response(raw or "")
     if not text:
         return ""
     fence = re.search(r"```(?:[a-zA-Z0-9_-]+)?\s*\n(.*?)\n```", text, re.S)
@@ -157,14 +174,23 @@ def issue_to_task(
     labels = [lb.get("name", "") for lb in (issue.get("labels") or []) if lb.get("name")]
     assignees_raw = issue.get("assignees") or []
     assignees = [a.get("login", "") for a in assignees_raw if a.get("login")]
+    state = issue.get("state", "open")
 
     gov_labels = cfg["governance"]["labels"]
+    label_set = {lb.lower() for lb in labels}
+
+    # Skip explicitly ignored or not_planned closed issues so invalid/duplicate issues never pollute board or done metrics
+    ignore_label_set = {lb.lower() for lb in gov_labels.get("ignore", ["duplicate", "invalid", "wontfix"])}
+    if label_set & ignore_label_set:
+        return None
+    if state == "closed" and (issue.get("state_reason") or "").lower() == "not_planned":
+        return None
+
     bug_triage = cfg["governance"].get("bugTriage") or {}
     include_bugs_in_portal = bool(bug_triage.get("includeInPortal", True))
     triage_target_label = str(bug_triage.get("targetLabel") or "").strip().lower()
     triage_trigger_labels = bug_triage.get("triggerLabels") or []
 
-    label_set = {lb.lower() for lb in labels}
     bug_label_set = {b.lower() for b in gov_labels.get("bug", ["bug"])} | {
         b.lower() for b in triage_trigger_labels
     }
@@ -195,7 +221,7 @@ def issue_to_task(
     clean_title = re.sub(r"^\[(Task|task|任务|Bug|bug)\]\s*:?\s*", "", raw_title).strip() or raw_title
     body = issue.get("body") or ""
     parsed = parse_sections(body)
-    goal = parsed["goal"] or "\n".join(body.splitlines()[:6]).strip()
+    goal = parsed["goal"] or _strip_no_response("\n".join(body.splitlines()[:6]))
     summary = next((ln.strip() for ln in goal.splitlines() if ln.strip()), clean_title)[:220]
     entries = parse_entries(parsed["entries"])
     checklist = parse_checklist(parsed["checklist"])
@@ -203,7 +229,13 @@ def issue_to_task(
 
     track = infer_track(labels, clean_title, body, cfg["tracks"])
     difficulty = infer_difficulty(labels, gov_labels)
-    status = infer_status(issue.get("state", "open"), labels, assignees, gov_labels)
+    status = infer_status(state, labels, assignees, gov_labels)
+    milestone_obj = issue.get("milestone")
+    milestone_title = (
+        milestone_obj.get("title")
+        if isinstance(milestone_obj, dict) and milestone_obj.get("title")
+        else None
+    )
 
     return {
         "number": issue["number"],
@@ -214,10 +246,11 @@ def issue_to_task(
         "rawTitle": raw_title,
         "url": issue.get("html_url", f"https://github.com/{repo}/issues/{issue['number']}"),
         "commentUrl": issue.get("html_url", f"https://github.com/{repo}/issues/{issue['number']}") + "#new_comment_field",
-        "state": issue.get("state", "open"),
+        "state": state,
         "status": status,
         "track": track,
         "difficulty": difficulty,
+        "milestone": milestone_title,
         "summary": summary,
         "goal": goal,
         "entries": entries,
@@ -348,7 +381,20 @@ def compute_stages(cfg: Dict[str, Any], tasks: List[Dict[str, Any]]) -> List[Dic
     stages: List[Dict[str, Any]] = []
     for st in cfg.get("roadmap", []):
         st_tracks = set(st.get("tracks") or [])
-        subset = [t for t in tasks if not st_tracks or t["track"] in st_tracks]
+        exclude_bugs = bool(st.get("excludeBugs", False))
+        milestone_pat = st.get("milestonePattern") or ""
+        milestone_re = re.compile(milestone_pat) if milestone_pat else None
+
+        subset = []
+        for t in tasks:
+            if exclude_bugs and t.get("kind") == "bug":
+                continue
+            if st_tracks and t["track"] not in st_tracks:
+                continue
+            if milestone_re is not None and not milestone_re.search(t.get("milestone") or ""):
+                continue
+            subset.append(t)
+
         done = sum(1 for t in subset if t["status"] == "done")
         stages.append(
             {
@@ -363,6 +409,13 @@ def compute_stages(cfg: Dict[str, Any], tasks: List[Dict[str, Any]]) -> List[Dic
             }
         )
     return stages
+
+
+def canonical_snapshot_hash(snapshot: Dict[str, Any]) -> str:
+    """Compute a deterministic SHA-256 hash of snapshot content ignoring volatile generatedAt."""
+    stable = {k: v for k, v in snapshot.items() if k != "generatedAt"}
+    encoded = json.dumps(stable, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def build_snapshot_from_raw(
@@ -449,7 +502,7 @@ def fetch_from_github(
     primary_repo = cfg["project"]["primaryRepo"]
     gh = client or GitHubClient(
         token="" if token is None else token,
-        user_agent="taskdock-generator/0.1",
+        user_agent="taskdock-generator/0.2",
         cache_dir=cache_dir,
     )
     issues_by_repo: Dict[str, List[Dict[str, Any]]] = {}
@@ -494,12 +547,25 @@ def fetch_from_github(
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate TaskDock community-data.json snapshot")
     parser.add_argument("--config", default="taskdock.yml", help="Path to taskdock.yml")
-    parser.add_argument("--output", default=DEFAULT_OUTPUT, help="Output JSON path")
+    parser.add_argument("--output", default="", help="Output JSON path (defaults to snapshot.outputPath in config)")
     parser.add_argument("--offline-fixture", default="", help="Optional offline JSON fixture path")
     parser.add_argument("--cache-dir", default="", help="Optional directory for GitHub API ETag cache")
+    parser.add_argument(
+        "--preserve-timestamp-if-unchanged",
+        action="store_true",
+        help="Compare canonical content hash against existing --output file and keep generatedAt when unchanged",
+    )
+    parser.add_argument(
+        "--validate-schema",
+        action="store_true",
+        help="Validate generated snapshot against docs/schema/community-data.v1.schema.json",
+    )
+    parser.add_argument("--github-output", default="", help="Optional GITHUB_OUTPUT path to export sha256/changed/metrics")
     args = parser.parse_args(argv)
 
     cfg = load_config(args.config)
+    output_arg = args.output or (cfg.get("snapshot") or {}).get("outputPath") or DEFAULT_OUTPUT
+
     if args.offline_fixture:
         fixture = json.loads(Path(args.offline_fixture).read_text(encoding="utf-8"))
         snapshot = build_snapshot_from_raw(
@@ -512,13 +578,45 @@ def main(argv: List[str] | None = None) -> int:
         token = resolve_token()
         snapshot = fetch_from_github(cfg, token, cache_dir=args.cache_dir or None)
 
-    out_path = Path(args.output)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if args.validate_schema:
+        schema_errors = validate_snapshot(snapshot)
+        if schema_errors:
+            print("taskdock generate: schema validation FAILED:", file=sys.stderr)
+            for err in schema_errors[:20]:
+                print(f"  - {err}", file=sys.stderr)
+            return 1
+
+    out_path = Path(output_arg)
+    new_hash = canonical_snapshot_hash(snapshot)
+    changed = True
+
+    if args.preserve_timestamp_if_unchanged and out_path.is_file():
+        try:
+            existing = json.loads(out_path.read_text(encoding="utf-8"))
+            if isinstance(existing, dict) and canonical_snapshot_hash(existing) == new_hash:
+                if existing.get("generatedAt"):
+                    snapshot["generatedAt"] = existing["generatedAt"]
+                changed = False
+        except (OSError, ValueError):
+            changed = True
+
+    if changed or not out_path.is_file():
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
     m = snapshot["metrics"]
+    if args.github_output:
+        with open(args.github_output, "a", encoding="utf-8") as fp:
+            fp.write(f"sha256={new_hash}\n")
+            fp.write(f"changed={'true' if changed else 'false'}\n")
+            fp.write(f"metrics_total={m['totalTasks']}\n")
+            fp.write(f"metrics_available={m['available']}\n")
+
+    status_tag = "unchanged" if not changed else "wrote"
     print(
-        f"taskdock generate: wrote {out_path} "
-        f"(tasks={m['totalTasks']}, available={m['available']}, claimed={m['claimed']}, contributors={m['contributors']})"
+        f"taskdock generate: {status_tag} {out_path} "
+        f"(tasks={m['totalTasks']}, available={m['available']}, claimed={m['claimed']}, "
+        f"contributors={m['contributors']}, sha256={new_hash[:12]})"
     )
     return 0
 

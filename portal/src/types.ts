@@ -67,6 +67,7 @@ export interface CommunityTask {
   status: TaskStatusKey
   track: string
   difficulty: DifficultyKey
+  milestone?: string | null
   summary: string
   goal: string
   entries: string[]
@@ -98,6 +99,10 @@ export interface CommunitySnapshot {
     unclaimCommands: string[]
     remindAfterDays: number
     releaseAfterDays: number
+    labels?: Record<string, string[]>
+    bugTriage?: Record<string, unknown>
+    prGuard?: Record<string, unknown>
+    taskLint?: Record<string, unknown>
   }
   agent: AgentConfig
   metrics: {

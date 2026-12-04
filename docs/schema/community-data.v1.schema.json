@@ -1,0 +1,521 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://taskdock.dev/schemas/community-data.v1.schema.json",
+  "title": "TaskDock Community Data Snapshot v1",
+  "description": "Versioned contract for TaskDock community-data.json (schema v1). Additive-only evolution: consumers must ignore unknown properties and extensions may add custom fields.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema",
+    "generatedAt",
+    "project",
+    "governance",
+    "agent",
+    "metrics",
+    "tracks",
+    "stages",
+    "tasks",
+    "contributors"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "locale",
+        "repos",
+        "primaryRepo",
+        "links"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tagline": {
+          "$ref": "#/$defs/localizedText"
+        },
+        "locale": {
+          "enum": [
+            "zh-CN",
+            "en"
+          ]
+        },
+        "accentColor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "basePath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repos": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[\\w.-]+/[\\w.-]+$"
+          }
+        },
+        "primaryRepo": {
+          "type": "string",
+          "pattern": "^[\\w.-]+/[\\w.-]+$"
+        },
+        "links": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "docs": {
+              "type": "string"
+            },
+            "discussions": {
+              "type": "string"
+            },
+            "releases": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "governance": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "claimCommands",
+        "unclaimCommands",
+        "remindAfterDays",
+        "releaseAfterDays"
+      ],
+      "properties": {
+        "claimCommands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unclaimCommands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "remindAfterDays": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "releaseAfterDays": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "bugTriage": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "prGuard": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "taskLint": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "guideFiles",
+        "prTemplate",
+        "defaultVerifyCmd"
+      ],
+      "properties": {
+        "guideFiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "prTemplate": {
+          "type": "string"
+        },
+        "defaultVerifyCmd": {
+          "type": "string"
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "totalTasks",
+        "available",
+        "claimed",
+        "blocked",
+        "done",
+        "contributors"
+      ],
+      "properties": {
+        "totalTasks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "available": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "claimed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blocked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "contributors": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "tracks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "key",
+          "label",
+          "total",
+          "available",
+          "claimed",
+          "done"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "$ref": "#/$defs/localizedText"
+          },
+          "description": {
+            "$ref": "#/$defs/localizedText"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "available": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "claimed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "stages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "id",
+          "tag",
+          "title",
+          "status",
+          "done",
+          "total"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tag": {
+            "type": "string"
+          },
+          "title": {
+            "$ref": "#/$defs/localizedText"
+          },
+          "description": {
+            "$ref": "#/$defs/localizedText"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "number",
+          "repo",
+          "repoShort",
+          "kind",
+          "title",
+          "url",
+          "commentUrl",
+          "state",
+          "status",
+          "track",
+          "difficulty",
+          "summary",
+          "goal",
+          "entries",
+          "checklist",
+          "verifyCmd",
+          "labels",
+          "assignees",
+          "comments",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[\\w.-]+/[\\w.-]+$"
+          },
+          "repoShort": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "task",
+              "bug"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "rawTitle": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "pattern": "^https?://"
+          },
+          "commentUrl": {
+            "type": "string",
+            "pattern": "^https?://"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "status": {
+            "enum": [
+              "available",
+              "claimed",
+              "blocked",
+              "done"
+            ]
+          },
+          "track": {
+            "type": "string"
+          },
+          "difficulty": {
+            "enum": [
+              "good-first",
+              "standard",
+              "advanced"
+            ]
+          },
+          "milestone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "checklist": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "verifyCmd": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": [
+                "login",
+                "avatarUrl",
+                "url"
+              ],
+              "properties": {
+                "login": {
+                  "type": "string"
+                },
+                "avatarUrl": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "comments": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "contributors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "login",
+          "avatarUrl",
+          "url",
+          "commits",
+          "mergedPrs",
+          "tracks",
+          "badges"
+        ],
+        "properties": {
+          "login": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "commits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mergedPrs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "badges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "localizedText": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "zh-CN": {
+              "type": "string"
+            },
+            "en": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

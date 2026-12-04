@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from unittest import mock
 
-from engine.config import ConfigError, load_config
+from engine.config import ConfigError, load_config, load_config_text
 from engine.generate import (
     build_snapshot_from_raw,
+    canonical_snapshot_hash,
     fetch_from_github,
     issue_to_task,
     main as generate_main,
@@ -32,6 +33,7 @@ from engine.github_client import (
 )
 from engine.pii_guard import check_filename, scan_text
 from engine.reconcile import plan_reconciliation, reconcile_repo
+from engine.schema_check import validate_snapshot
 from engine.yaml_lite import YamlParseError, loads
 
 
@@ -826,6 +828,177 @@ class GitHubClientTest(unittest.TestCase):
         self.assertEqual(plans[1]["addLabels"], [])
         self.assertEqual([c[0] for c in calls], ["GET", "GET", "DELETE", "POST", "DELETE"])
         self.assertEqual(calls[3][2], {"labels": ["status: available"]})
+
+
+class HeadlessAndSchemaV1Test(unittest.TestCase):
+    def test_headless_config_defaults_and_validation(self):
+        cfg = load_config_text(
+            """schema: 1
+mode: headless
+snapshot:
+  outputPath: data/community-data.json
+  branch: taskdock-data
+  publicUrl: https://example.org/data/community-data.json
+project:
+  name: CustomSite
+  repos:
+    - org/site
+roadmap:
+  - id: r1
+    tag: "0.12"
+    title: "Release 0.12"
+    excludeBugs: true
+    milestonePattern: "v?0\\.12\\.0"
+privacy:
+  skipPrefixes:
+    - docs/evidence/
+  inlineIgnoreMarker: pii-ok
+"""
+        )
+        self.assertEqual(cfg["mode"], "headless")
+        self.assertEqual(cfg["snapshot"]["outputPath"], "data/community-data.json")
+        self.assertEqual(cfg["snapshot"]["publicUrl"], "https://example.org/data/community-data.json")
+        self.assertTrue(cfg["roadmap"][0]["excludeBugs"])
+        self.assertEqual(cfg["privacy"]["skipPrefixes"], ["docs/evidence/"])
+
+        with self.assertRaises(ConfigError):
+            load_config_text("schema: 1\nmode: invalid\nproject:\n  repos: [org/a]\n")
+        with self.assertRaises(ConfigError):
+            load_config_text("schema: 1\nsnapshot:\n  publicUrl: ftp://bad\nproject:\n  repos: [org/a]\n")
+
+    def test_schema_v1_validates_repo_snapshot_and_tolerates_custom_extensions(self):
+        repo_snap_path = Path(__file__).resolve().parents[2] / "portal" / "public" / "data" / "community-data.json"
+        repo_snap = json.loads(repo_snap_path.read_text(encoding="utf-8"))
+        self.assertEqual(validate_snapshot(repo_snap), [])
+
+        # OH-MY-HITA style additive extensions remain 100% schema v1 compliant
+        extended = dict(repo_snap)
+        extended["latestRelease"] = {"version": "0.11.0"}
+        extended["pluginCatalog"] = {"summary": {"total": 32}}
+        self.assertEqual(validate_snapshot(extended), [])
+
+        # Broken snapshot is rejected
+        broken = dict(repo_snap, schema=2)
+        self.assertTrue(len(validate_snapshot(broken)) > 0)
+
+    def test_generator_filters_not_planned_no_response_supports_milestones_and_preserves_timestamp(self):
+        cfg = load_config_text(
+            """schema: 1
+mode: headless
+project:
+  repos:
+    - org/demo
+tracks:
+  - key: core
+    labels: ["track: core"]
+roadmap:
+  - id: r12
+    tag: "v0.12"
+    title: "0.12 Closeout"
+    excludeBugs: true
+    milestonePattern: "v?0\\.12\\.0"
+"""
+        )
+        issues = [
+            {
+                "number": 1,
+                "title": "[Task] Real task",
+                "state": "closed",
+                "labels": [{"name": "track: core"}],
+                "assignees": [],
+                "milestone": {"title": "v0.12.0"},
+                "body": "### Goal\nDone\n### Entry Files\n_No response_\n### Checklist\n- [x] Ok\n### Verify Command\n`pytest`\n",
+            },
+            {
+                "number": 2,
+                "title": "[Task] Cancelled",
+                "state": "closed",
+                "state_reason": "not_planned",
+                "labels": [{"name": "track: core"}],
+                "assignees": [],
+                "body": "### Goal\nDrop\n",
+            },
+            {
+                "number": 3,
+                "title": "[Bug] Duplicate bug",
+                "state": "open",
+                "labels": [{"name": "bug"}, {"name": "duplicate"}],
+                "assignees": [],
+                "body": "dup",
+            },
+            {
+                "number": 4,
+                "title": "[Bug] Valid bug",
+                "state": "open",
+                "labels": [{"name": "bug"}],
+                "assignees": [],
+                "milestone": {"title": "v0.12.0"},
+                "body": "### Goal\nFix crash\n",
+            },
+        ]
+        snap = build_snapshot_from_raw(cfg, {"org/demo": issues}, {}, {})
+        self.assertEqual(validate_snapshot(snap), [])
+        self.assertEqual([t["number"] for t in snap["tasks"]], [1, 4])
+        self.assertEqual(snap["tasks"][0]["milestone"], "v0.12.0")
+        self.assertEqual(snap["tasks"][0]["entries"], [])
+        # excludeBugs=true keeps bug #4 out of stage r12 denominator
+        self.assertEqual((snap["stages"][0]["done"], snap["stages"][0]["total"]), (1, 1))
+
+        # Preserve timestamp when unchanged
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = Path(tmp) / "taskdock.yml"
+            cfg_file.write_text("schema: 1\nmode: headless\nproject:\n  repos: [org/demo]\n", encoding="utf-8")
+            fixture_file = Path(tmp) / "fixture.json"
+            fixture_file.write_text(json.dumps({"issuesByRepo": {"org/demo": [issues[0]]}}), encoding="utf-8")
+            out_file = Path(tmp) / "community-data.json"
+            gh_out = Path(tmp) / "gh_out.txt"
+
+            rc1 = generate_main(
+                [
+                    "--config", str(cfg_file),
+                    "--offline-fixture", str(fixture_file),
+                    "--output", str(out_file),
+                    "--validate-schema",
+                    "--preserve-timestamp-if-unchanged",
+                    "--github-output", str(gh_out),
+                ]
+            )
+            self.assertEqual(rc1, 0)
+            first_written = json.loads(out_file.read_text(encoding="utf-8"))
+            first_written["generatedAt"] = "2026-01-01T00:00:00Z"
+            out_file.write_text(json.dumps(first_written, indent=2) + "\n", encoding="utf-8")
+            gh_out.write_text("", encoding="utf-8")
+
+            rc2 = generate_main(
+                [
+                    "--config", str(cfg_file),
+                    "--offline-fixture", str(fixture_file),
+                    "--output", str(out_file),
+                    "--validate-schema",
+                    "--preserve-timestamp-if-unchanged",
+                    "--github-output", str(gh_out),
+                ]
+            )
+            self.assertEqual(rc2, 0)
+            second_written = json.loads(out_file.read_text(encoding="utf-8"))
+            self.assertEqual(second_written["generatedAt"], "2026-01-01T00:00:00Z")
+            self.assertEqual(canonical_snapshot_hash(first_written), canonical_snapshot_hash(second_written))
+            self.assertIn("changed=false", gh_out.read_text(encoding="utf-8"))
+
+    def test_pii_guard_supports_skip_prefixes_and_inline_ignore_marker(self):
+        fake_tok = "github_pat_" + "1234567890abcdefghij"
+        self.assertEqual(
+            scan_text("docs/evidence/sample.txt", fake_tok, [], skip_prefixes=["docs/evidence/"]),
+            [],
+        )
+        self.assertEqual(
+            scan_text("src/fixture.py", f"TOKEN = '{fake_tok}'  # pii-ok", [], inline_ignore_marker="pii-ok"),
+            [],
+        )
+        self.assertEqual(
+            len(scan_text("src/real.py", f"TOKEN = '{fake_tok}'", [], inline_ignore_marker="pii-ok")),
+            1,
+        )
 
 
 if __name__ == "__main__":

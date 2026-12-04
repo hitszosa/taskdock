@@ -27,9 +27,10 @@ jobs:
           cache: 'npm'
           cache-dependency-path: portal/package-lock.json
 
-      - name: Validate taskdock.yml and run engine tests
+      - name: Validate taskdock.yml, schema contract, and run engine tests
         run: |
           python3 -B engine/config.py --check taskdock.yml
+          python3 -B engine/schema_check.py portal/public/data/community-data.json
           python3 -B -m unittest discover -s engine/tests -v
           python3 -B engine/pii_guard.py --all --config taskdock.yml
 

@@ -13,6 +13,21 @@ on:
         required: false
         type: string
         default: v0.1
+      pr_types:
+        description: Optional newline-separated Semantic PR title types (overrides default list)
+        required: false
+        type: string
+        default: |
+          feat
+          fix
+          docs
+          refactor
+          perf
+          test
+          build
+          ci
+          chore
+          revert
 
 permissions:
   contents: read
@@ -26,17 +41,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          types: |
-            feat
-            fix
-            docs
-            refactor
-            perf
-            test
-            build
-            ci
-            chore
-            revert
+          types: ${{ inputs.pr_types }}
           requireScope: false
 
   privacy-and-secrets:

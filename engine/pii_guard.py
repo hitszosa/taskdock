@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Pattern, Tuple
+from typing import Any, Dict, List, Optional, Pattern, Sequence, Tuple
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -34,7 +34,12 @@ BUILTIN_SECRET_PATTERNS: List[Tuple[str, Pattern[str]]] = [
     ("AWS access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
 ]
 
-IGNORED_PATHS = {"engine/pii_guard.py", "engine/tests/test_engine.py"}
+IGNORED_PATHS = {
+    "engine/pii_guard.py",
+    "engine/tests/test_engine.py",
+    "engine/tests/test_pr_guard.py",
+    "engine/tests/test_task_lint.py",
+}
 
 
 def check_filename(rel_path: str) -> Optional[str]:
@@ -47,16 +52,32 @@ def check_filename(rel_path: str) -> Optional[str]:
     return None
 
 
+def should_skip_content(rel_path: str, skip_prefixes: Sequence[str] = ()) -> bool:
+    norm = rel_path.replace("\\", "/").lstrip("./")
+    if norm in IGNORED_PATHS:
+        return True
+    for prefix in skip_prefixes:
+        clean_prefix = prefix.replace("\\", "/").lstrip("./")
+        if clean_prefix and norm.startswith(clean_prefix):
+            return True
+    return False
+
+
 def scan_text(
     rel_path: str,
     text: str,
     custom_patterns: List[Pattern[str]],
+    *,
+    skip_prefixes: Sequence[str] = (),
+    inline_ignore_marker: str = "pii-ok",
 ) -> List[str]:
-    norm = rel_path.replace("\\", "/")
-    if norm in IGNORED_PATHS:
+    norm = rel_path.replace("\\", "/").lstrip("./")
+    if should_skip_content(norm, skip_prefixes):
         return []
     violations: List[str] = []
     for lineno, line in enumerate(text.splitlines(), start=1):
+        if inline_ignore_marker and inline_ignore_marker in line:
+            continue
         for label, pat in BUILTIN_SECRET_PATTERNS:
             if pat.search(line):
                 violations.append(f"{norm}:{lineno}: matched {label}")
@@ -66,14 +87,28 @@ def scan_text(
     return violations
 
 
-def load_custom_patterns(config_path: str) -> List[Pattern[str]]:
+def load_privacy_settings(config_path: str) -> Dict[str, Any]:
+    defaults: Dict[str, Any] = {
+        "customPatterns": [],
+        "skipPrefixes": [],
+        "inlineIgnoreMarker": "pii-ok",
+    }
     if not config_path or not Path(config_path).is_file():
-        return []
+        return defaults
     try:
         cfg = load_config(config_path)
     except ConfigError:
-        return []
-    return [re.compile(p) for p in cfg.get("privacy", {}).get("blockedPatterns", [])]
+        return defaults
+    priv = cfg.get("privacy") or {}
+    return {
+        "customPatterns": [re.compile(p) for p in priv.get("blockedPatterns", [])],
+        "skipPrefixes": list(priv.get("skipPrefixes", [])),
+        "inlineIgnoreMarker": str(priv.get("inlineIgnoreMarker", "pii-ok")),
+    }
+
+
+def load_custom_patterns(config_path: str) -> List[Pattern[str]]:
+    return load_privacy_settings(config_path)["customPatterns"]
 
 
 def git_files(args: List[str]) -> List[str]:
@@ -90,7 +125,10 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--config", default="taskdock.yml", help="Optional taskdock.yml path")
     args = parser.parse_args(argv)
 
-    custom_patterns = load_custom_patterns(args.config)
+    settings = load_privacy_settings(args.config)
+    custom_patterns = settings["customPatterns"]
+    skip_prefixes = settings["skipPrefixes"]
+    inline_marker = settings["inlineIgnoreMarker"]
     violations: List[str] = []
 
     if args.staged:
@@ -102,7 +140,15 @@ def main(argv: List[str] | None = None) -> int:
                 continue
             p = Path(rel)
             if p.is_file():
-                violations.extend(scan_text(rel, p.read_text(encoding="utf-8", errors="ignore"), custom_patterns))
+                violations.extend(
+                    scan_text(
+                        rel,
+                        p.read_text(encoding="utf-8", errors="ignore"),
+                        custom_patterns,
+                        skip_prefixes=skip_prefixes,
+                        inline_ignore_marker=inline_marker,
+                    )
+                )
     elif args.diff_range:
         files = git_files(["diff", "--name-only", "--diff-filter=ACM", args.diff_range])
         for rel in files:
@@ -120,7 +166,15 @@ def main(argv: List[str] | None = None) -> int:
             if line.startswith("+++ b/"):
                 cur_file = line[6:]
             elif line.startswith("+") and not line.startswith("+++") and cur_file:
-                violations.extend(scan_text(cur_file, line[1:], custom_patterns))
+                violations.extend(
+                    scan_text(
+                        cur_file,
+                        line[1:],
+                        custom_patterns,
+                        skip_prefixes=skip_prefixes,
+                        inline_ignore_marker=inline_marker,
+                    )
+                )
     else:
         for p in Path(".").rglob("*"):
             if not p.is_file():
@@ -134,7 +188,15 @@ def main(argv: List[str] | None = None) -> int:
                 continue
             if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".zip"}:
                 continue
-            violations.extend(scan_text(rel, p.read_text(encoding="utf-8", errors="ignore"), custom_patterns))
+            violations.extend(
+                scan_text(
+                    rel,
+                    p.read_text(encoding="utf-8", errors="ignore"),
+                    custom_patterns,
+                    skip_prefixes=skip_prefixes,
+                    inline_ignore_marker=inline_marker,
+                )
+            )
 
     if violations:
         print("pii_guard FAILED:", file=sys.stderr)

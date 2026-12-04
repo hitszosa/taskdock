@@ -1,0 +1,211 @@
+name: TaskDock Reusable Headless Snapshot
+
+on:
+  workflow_call:
+    inputs:
+      config_path:
+        description: Path to taskdock.yml in the caller repository
+        required: false
+        type: string
+        default: taskdock.yml
+      taskdock_ref:
+        description: TaskDock release tag or branch to execute
+        required: false
+        type: string
+        default: v0.2
+      output:
+        description: Distribution mode (artifact | branch | both)
+        required: false
+        type: string
+        default: artifact
+      artifact_name:
+        description: Artifact name when output is artifact or both
+        required: false
+        type: string
+        default: taskdock-snapshot
+      output_path:
+        description: Relative snapshot file path inside artifact or target branch
+        required: false
+        type: string
+        default: community-data.json
+      branch:
+        description: Target git branch when output is branch or both (never force-orphaned)
+        required: false
+        type: string
+        default: taskdock-data
+      retention_days:
+        description: Artifact retention days
+        required: false
+        type: number
+        default: 7
+      validate_schema:
+        description: Validate generated snapshot against community-data.v1.schema.json
+        required: false
+        type: boolean
+        default: true
+      cache_etag:
+        description: Enable GitHub Actions cache for REST API ETag disk cache
+        required: false
+        type: boolean
+        default: true
+    outputs:
+      artifact_name:
+        description: Uploaded artifact name (empty if branch-only)
+        value: ${{ jobs.snapshot.outputs.artifact_name }}
+      sha256:
+        description: Canonical content SHA-256 (excluding generatedAt)
+        value: ${{ jobs.snapshot.outputs.sha256 }}
+      changed:
+        description: Whether snapshot data changed compared to existing target branch file
+        value: ${{ jobs.snapshot.outputs.changed }}
+      metrics_total:
+        description: Total tracked tasks in snapshot
+        value: ${{ jobs.snapshot.outputs.metrics_total }}
+      metrics_available:
+        description: Available tasks in snapshot
+        value: ${{ jobs.snapshot.outputs.metrics_available }}
+
+# Permissions are intentionally inherited from the caller workflow:
+# - output: artifact requires only `contents: read`, `issues: read`, `pull-requests: read`
+# - output: branch / both requires `contents: write`, `issues: read`, `pull-requests: read`
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    outputs:
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
+      sha256: ${{ steps.gen.outputs.sha256 }}
+      changed: ${{ steps.gen.outputs.changed }}
+      metrics_total: ${{ steps.gen.outputs.metrics_total }}
+      metrics_available: ${{ steps.gen.outputs.metrics_available }}
+    steps:
+      - name: Validate inputs
+        id: meta
+        env:
+          INPUT_OUTPUT: ${{ inputs.output }}
+          INPUT_OUTPUT_PATH: ${{ inputs.output_path }}
+          INPUT_ARTIFACT_NAME: ${{ inputs.artifact_name }}
+          INPUT_BRANCH: ${{ inputs.branch }}
+        run: |
+          case "$INPUT_OUTPUT" in
+            artifact|branch|both) ;;
+            *)
+              echo "::error::Invalid output '$INPUT_OUTPUT' (expected artifact, branch, or both)"
+              exit 1
+              ;;
+          esac
+          if [[ "$INPUT_OUTPUT_PATH" = /* || "$INPUT_OUTPUT_PATH" == *".."* || -z "$INPUT_OUTPUT_PATH" ]]; then
+            echo "::error::Invalid output_path '$INPUT_OUTPUT_PATH' (must be a safe relative path)"
+            exit 1
+          fi
+          if [[ "$INPUT_OUTPUT" == "artifact" || "$INPUT_OUTPUT" == "both" ]]; then
+            echo "artifact_name=${INPUT_ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "artifact_name=" >> "$GITHUB_OUTPUT"
+          fi
+          echo "branch=${INPUT_BRANCH}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          path: caller
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: kajimi16/taskdock
+          ref: ${{ inputs.taskdock_ref }}
+          path: taskdock-core
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore GitHub API ETag cache
+        if: ${{ inputs.cache_etag }}
+        uses: actions/cache@v4
+        with:
+          path: .taskdock-etag-cache
+          key: taskdock-etag-${{ github.repository }}-${{ hashFiles('caller/taskdock.yml') }}-${{ github.run_id }}
+          restore-keys: |
+            taskdock-etag-${{ github.repository }}-${{ hashFiles('caller/taskdock.yml') }}-
+            taskdock-etag-${{ github.repository }}-
+
+      - name: Prepare target branch workspace (non-destructive)
+        if: ${{ inputs.output == 'branch' || inputs.output == 'both' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TARGET_BRANCH: ${{ inputs.branch }}
+        run: |
+          AUTH_URL="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$AUTH_URL" "$TARGET_BRANCH" >/dev/null 2>&1; then
+            git clone --depth=1 --branch "$TARGET_BRANCH" --single-branch "$AUTH_URL" _target_branch
+          else
+            mkdir -p _target_branch
+            git -C _target_branch init -q
+            git -C _target_branch remote add origin "$AUTH_URL"
+            git -C _target_branch checkout --orphan "$TARGET_BRANCH"
+          fi
+
+      - name: Generate headless community-data.json snapshot
+        id: gen
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CONFIG_PATH: ${{ inputs.config_path }}
+          OUTPUT_MODE: ${{ inputs.output }}
+          OUTPUT_PATH: ${{ inputs.output_path }}
+          VALIDATE_SCHEMA: ${{ inputs.validate_schema }}
+          CACHE_ETAG: ${{ inputs.cache_etag }}
+        run: |
+          args=(taskdock-core/engine/generate.py --config "caller/${CONFIG_PATH}" --github-output "$GITHUB_OUTPUT")
+          if [ "$CACHE_ETAG" = "true" ]; then
+            args+=(--cache-dir .taskdock-etag-cache)
+          fi
+          if [ "$VALIDATE_SCHEMA" = "true" ]; then
+            args+=(--validate-schema)
+          fi
+          if [ "$OUTPUT_MODE" = "branch" ] || [ "$OUTPUT_MODE" = "both" ]; then
+            TARGET_FILE="_target_branch/${OUTPUT_PATH}"
+            args+=(--output "$TARGET_FILE" --preserve-timestamp-if-unchanged)
+          else
+            TARGET_FILE="_artifact_out/${OUTPUT_PATH}"
+            args+=(--output "$TARGET_FILE")
+          fi
+          python3 -B "${args[@]}"
+          if [ "$OUTPUT_MODE" = "both" ]; then
+            mkdir -p "$(dirname "_artifact_out/${OUTPUT_PATH}")"
+            cp "$TARGET_FILE" "_artifact_out/${OUTPUT_PATH}"
+          fi
+
+      - name: Upload snapshot artifact
+        if: ${{ inputs.output == 'artifact' || inputs.output == 'both' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: _artifact_out/${{ inputs.output_path }}
+          retention-days: ${{ inputs.retention_days }}
+          if-no-files-found: error
+
+      - name: Commit & push snapshot to target branch (skip when unchanged)
+        if: ${{ (inputs.output == 'branch' || inputs.output == 'both') && steps.gen.outputs.changed == 'true' }}
+        env:
+          TARGET_BRANCH: ${{ inputs.branch }}
+          OUTPUT_PATH: ${{ inputs.output_path }}
+        run: |
+          cd _target_branch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- "$OUTPUT_PATH"
+          if git diff --cached --quiet; then
+            echo "Snapshot file has no staged diff; skipping commit."
+            exit 0
+          fi
+          git commit -m "chore(taskdock): update snapshot [skip ci]"
+          if ! git push origin "HEAD:refs/heads/${TARGET_BRANCH}"; then
+            echo "Push race detected; rebasing onto origin/${TARGET_BRANCH} and retrying once..."
+            git fetch origin "$TARGET_BRANCH" --depth=1
+            git rebase "origin/${TARGET_BRANCH}"
+            git push origin "HEAD:refs/heads/${TARGET_BRANCH}"
+          fi

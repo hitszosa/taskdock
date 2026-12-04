@@ -47,6 +47,15 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Restore GitHub API ETag cache
+        uses: actions/cache@v4
+        with:
+          path: .taskdock-etag-cache
+          key: taskdock-etag-${{ github.repository }}-${{ hashFiles('caller/taskdock.yml') }}-${{ github.run_id }}
+          restore-keys: |
+            taskdock-etag-${{ github.repository }}-${{ hashFiles('caller/taskdock.yml') }}-
+            taskdock-etag-${{ github.repository }}-
+
       - name: Generate community-data.json from taskdock.yml
         id: gen
         env:
@@ -55,7 +64,9 @@ jobs:
         run: |
           python3 -B taskdock-core/engine/generate.py \
             --config "caller/${{ inputs.config_path }}" \
-            --output "taskdock-core/portal/public/data/community-data.json"
+            --output "taskdock-core/portal/public/data/community-data.json" \
+            --cache-dir .taskdock-etag-cache \
+            --validate-schema
           BASE_PATH=$(python3 -c "import json; print(json.load(open('taskdock-core/portal/public/data/community-data.json', encoding='utf-8'))['project']['basePath'])")
           echo "base_path=$BASE_PATH" >> "$GITHUB_OUTPUT"
 
@@ -99,6 +110,15 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Restore GitHub API ETag cache
+        uses: actions/cache@v4
+        with:
+          path: .taskdock-etag-cache
+          key: taskdock-etag-${{ github.repository }}-${{ hashFiles('caller/taskdock.yml') }}-${{ github.run_id }}
+          restore-keys: |
+            taskdock-etag-${{ github.repository }}-${{ hashFiles('caller/taskdock.yml') }}-
+            taskdock-etag-${{ github.repository }}-
+
       - name: Generate community-data.json from taskdock.yml
         id: gen
         env:
@@ -107,7 +127,9 @@ jobs:
         run: |
           python3 -B taskdock-core/engine/generate.py \
             --config "caller/${{ inputs.config_path }}" \
-            --output "taskdock-core/portal/public/data/community-data.json"
+            --output "taskdock-core/portal/public/data/community-data.json" \
+            --cache-dir .taskdock-etag-cache \
+            --validate-schema
           BASE_PATH=$(python3 -c "import json; print(json.load(open('taskdock-core/portal/public/data/community-data.json', encoding='utf-8'))['project']['basePath'])")
           echo "base_path=$BASE_PATH" >> "$GITHUB_OUTPUT"
 
