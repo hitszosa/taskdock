@@ -24,6 +24,36 @@ function detectInitialTheme(): 'light' | 'dark' {
   return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
+function findTaskFromParams(
+  data: CommunitySnapshot,
+  params: URLSearchParams,
+): CommunityTask | null {
+  const rawTask = params.get('task')?.trim()
+  if (!rawTask || !/^\d+$/.test(rawTask)) return null
+  const taskNum = Number(rawTask)
+  if (!Number.isSafeInteger(taskNum) || taskNum <= 0) return null
+
+  const rawRepo = params.get('repo')?.trim()
+  if (rawRepo) {
+    const repoMatch = data.tasks.find(
+      (item) => item.number === taskNum && (item.repo === rawRepo || item.repoShort === rawRepo),
+    )
+    if (repoMatch) return repoMatch
+  }
+
+  return (
+    data.tasks.find((item) => item.number === taskNum && item.repo === data.project.primaryRepo) ||
+    data.tasks.find((item) => item.number === taskNum) ||
+    null
+  )
+}
+
+function findTrackFromParams(data: CommunitySnapshot, params: URLSearchParams): string {
+  const rawTrack = params.get('track')?.trim()
+  if (!rawTrack || rawTrack === 'all') return 'all'
+  return data.tracks.some((tr) => tr.key === rawTrack) ? rawTrack : 'all'
+}
+
 export function App() {
   const [snapshot, setSnapshot] = useState<CommunitySnapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -31,6 +61,7 @@ export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(detectInitialTheme)
   const [activeTrack, setActiveTrack] = useState<string>('all')
   const [selectedTask, setSelectedTask] = useState<CommunityTask | null>(null)
+  const [urlHydrated, setUrlHydrated] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const toastTimerRef = useRef<number | null>(null)
 
@@ -67,6 +98,17 @@ export function App() {
       })
       .then((data) => {
         setSnapshot(data)
+        const params = new URLSearchParams(window.location.search)
+        const initialTrack = findTrackFromParams(data, params)
+        const initialTask = findTaskFromParams(data, params)
+        if (initialTrack !== 'all') {
+          setActiveTrack(initialTrack)
+        }
+        if (initialTask) {
+          setSelectedTask(initialTask)
+        }
+        setUrlHydrated(true)
+
         if (data.project?.accentColor) {
           document.documentElement.style.setProperty('--accent', data.project.accentColor)
         }
@@ -90,6 +132,46 @@ export function App() {
         setError(err instanceof Error ? err.message : String(err))
       })
   }, [])
+
+  useEffect(() => {
+    if (!snapshot || !urlHydrated) return
+    const url = new URL(window.location.href)
+    if (activeTrack !== 'all') {
+      url.searchParams.set('track', activeTrack)
+    } else {
+      url.searchParams.delete('track')
+    }
+
+    const isMultiRepo = snapshot.project.repos.length > 1
+    if (selectedTask) {
+      url.searchParams.set('task', String(selectedTask.number))
+      if (isMultiRepo) {
+        url.searchParams.set('repo', selectedTask.repo)
+      } else {
+        url.searchParams.delete('repo')
+      }
+    } else {
+      url.searchParams.delete('task')
+      url.searchParams.delete('repo')
+    }
+
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState(window.history.state, '', nextUrl)
+    }
+  }, [snapshot, urlHydrated, activeTrack, selectedTask])
+
+  useEffect(() => {
+    if (!snapshot) return
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search)
+      setActiveTrack(findTrackFromParams(snapshot, params))
+      setSelectedTask(findTaskFromParams(snapshot, params))
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [snapshot])
 
   const notify = (msg: string) => {
     setToast(msg)
@@ -225,6 +307,7 @@ export function App() {
         tracks={snapshot.tracks}
         agent={snapshot.agent}
         claimCmd={claimCmd}
+        isMultiRepo={snapshot.project.repos.length > 1}
         locale={locale}
         onClose={() => setSelectedTask(null)}
         onNotify={notify}

@@ -4,14 +4,17 @@ import {
   Check,
   CheckSquare,
   ClipboardCopy,
+  Clock,
   ExternalLink,
   FileCode2,
+  Link2,
+  MessageCircle,
   Sparkles,
   Target,
   Terminal,
   X,
 } from 'lucide-react'
-import { COPY, difficultyLabel, pickText, statusLabel } from '../i18n'
+import { COPY, difficultyLabel, formatRelativeTime, pickText, statusLabel } from '../i18n'
 import type {
   AgentConfig,
   CommunityTask,
@@ -27,9 +30,21 @@ interface TaskDrawerProps {
   tracks: TrackSummary[]
   agent: AgentConfig
   claimCmd: string
+  isMultiRepo: boolean
   locale: Locale
   onClose: () => void
   onNotify: (msg: string) => void
+}
+
+function buildTaskShareUrl(task: CommunityTask, isMultiRepo: boolean): string {
+  const url = new URL(window.location.href)
+  url.hash = ''
+  url.search = ''
+  url.searchParams.set('task', String(task.number))
+  if (isMultiRepo) {
+    url.searchParams.set('repo', task.repo)
+  }
+  return url.toString()
 }
 
 function statusMeta(status: TaskStatusKey) {
@@ -80,6 +95,7 @@ export function TaskDrawer({
   tracks,
   agent,
   claimCmd,
+  isMultiRepo,
   locale,
   onClose,
   onNotify,
@@ -125,6 +141,8 @@ export function TaskDrawer({
   const promptText = buildAgentPrompt(task, agent, locale, promptMode, claimCmd)
   const promptLineCount = promptText.split('\n').length
   const terminalClaimCmd = `gh issue comment ${task.number} --repo ${task.repo} --body "${claimCmd}"`
+  const shareUrl = buildTaskShareUrl(task, isMultiRepo)
+  const updatedRelative = formatRelativeTime(task.updatedAt, locale)
   const sc = statusMeta(task.status)
   const dc = difficultyMeta(task.difficulty)
 
@@ -163,103 +181,153 @@ export function TaskDrawer({
         onClick={(e) => e.stopPropagation()}
       >
         <div
-          className="flex shrink-0 items-start justify-between gap-4 border-b px-5 py-4 sm:px-6 sm:py-5"
+          className="shrink-0 border-b px-5 py-4 sm:px-6 sm:py-5"
           style={{ borderColor: 'var(--border)' }}
         >
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-              <a
-                href={task.url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono transition-colors hover:border-[var(--border-strong)]"
-                style={{
-                  backgroundColor: 'var(--surface-sub)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--fg-secondary)',
-                }}
-              >
-                <span>
-                  {task.repo} #{task.number}
-                </span>
-                <ExternalLink className="h-3 w-3" style={{ color: 'var(--fg-muted)' }} />
-              </a>
-
-              <span
-                className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px]"
-                style={{ backgroundColor: sc.bg, color: sc.fg, borderColor: sc.border }}
-              >
-                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: sc.dot }} />
-                {statusLabel(task.status, locale)}
-              </span>
-
-              <span
-                className="rounded-full border px-2 py-0.5 text-[11px]"
-                style={{ backgroundColor: dc.bg, color: dc.fg, borderColor: dc.border }}
-              >
-                {difficultyLabel(task.difficulty, locale)}
-              </span>
-
-              {task.track && (
-                <span
-                  className="rounded-md border px-2 py-0.5 text-[11px] font-medium"
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                <a
+                  href={task.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono transition-colors hover:border-[var(--border-strong)]"
                   style={{
                     backgroundColor: 'var(--surface-sub)',
                     borderColor: 'var(--border)',
                     color: 'var(--fg-secondary)',
                   }}
                 >
-                  {trackLabelMap.get(task.track) || task.track}
-                </span>
-              )}
+                  <span>
+                    {task.repo} #{task.number}
+                  </span>
+                  <ExternalLink className="h-3 w-3" style={{ color: 'var(--fg-muted)' }} />
+                </a>
 
-              {task.kind === 'bug' && (
                 <span
-                  className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px]"
-                  style={{
-                    backgroundColor: 'var(--adv-bg)',
-                    color: 'var(--adv-fg)',
-                    borderColor: 'var(--adv-border)',
-                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px]"
+                  style={{ backgroundColor: sc.bg, color: sc.fg, borderColor: sc.border }}
                 >
-                  <Bug className="h-3 w-3" />
-                  {t.bugTag}
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: sc.dot }} />
+                  {statusLabel(task.status, locale)}
                 </span>
-              )}
+
+                <span
+                  className="rounded-full border px-2 py-0.5 text-[11px]"
+                  style={{ backgroundColor: dc.bg, color: dc.fg, borderColor: dc.border }}
+                >
+                  {difficultyLabel(task.difficulty, locale)}
+                </span>
+
+                {task.track && (
+                  <span
+                    className="rounded-md border px-2 py-0.5 text-[11px] font-medium"
+                    style={{
+                      backgroundColor: 'var(--surface-sub)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--fg-secondary)',
+                    }}
+                  >
+                    {trackLabelMap.get(task.track) || task.track}
+                  </span>
+                )}
+
+                {task.kind === 'bug' && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px]"
+                    style={{
+                      backgroundColor: 'var(--adv-bg)',
+                      color: 'var(--adv-fg)',
+                      borderColor: 'var(--adv-border)',
+                    }}
+                  >
+                    <Bug className="h-3 w-3" />
+                    {t.bugTag}
+                  </span>
+                )}
+              </div>
+
+              <h2
+                id="td-drawer-title"
+                className="mt-2.5 text-lg font-bold leading-snug tracking-tight sm:text-xl"
+                style={{ color: 'var(--fg)' }}
+              >
+                {task.title}
+              </h2>
             </div>
 
-            <h2
-              id="td-drawer-title"
-              className="mt-2.5 text-lg font-bold leading-snug tracking-tight sm:text-xl"
-              style={{ color: 'var(--fg)' }}
-            >
-              {task.title}
-            </h2>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <kbd
+                className="hidden rounded border px-1.5 py-0.5 font-mono text-[10px] sm:inline-block"
+                style={{
+                  backgroundColor: 'var(--surface-sub)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--fg-muted)',
+                }}
+              >
+                ESC
+              </kbd>
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:border-[var(--border-strong)] cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--surface-sub)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--fg)',
+                }}
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            <kbd
-              className="hidden rounded border px-1.5 py-0.5 font-mono text-[10px] sm:inline-block"
-              style={{
-                backgroundColor: 'var(--surface-sub)',
-                borderColor: 'var(--border)',
-                color: 'var(--fg-muted)',
-              }}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="flex flex-wrap items-center gap-3 text-xs tabular-nums"
+              style={{ color: 'var(--fg-muted)' }}
             >
-              ESC
-            </kbd>
+              {updatedRelative && (
+                <span
+                  className="inline-flex items-center gap-1"
+                  title={task.updatedAt}
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  <span>
+                    {t.updatedPrefix} {updatedRelative}
+                  </span>
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1">
+                <MessageCircle className="h-3.5 w-3.5" />
+                <span>{task.comments}</span>
+              </span>
+            </div>
+
             <button
               type="button"
-              onClick={onClose}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:border-[var(--border-strong)] cursor-pointer"
+              onClick={() =>
+                void copyText(
+                  'share-link',
+                  shareUrl,
+                  t.toastLinkCopied.replace('{num}', String(task.number)),
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors hover:border-[var(--border-strong)] cursor-pointer"
               style={{
-                backgroundColor: 'var(--surface-sub)',
-                borderColor: 'var(--border)',
-                color: 'var(--fg)',
+                backgroundColor: copiedTarget === 'share-link' ? 'var(--good-bg)' : 'var(--surface-sub)',
+                borderColor: copiedTarget === 'share-link' ? 'var(--good-border)' : 'var(--border)',
+                color: copiedTarget === 'share-link' ? 'var(--good-fg)' : 'var(--fg)',
               }}
-              aria-label="Close"
+              title={shareUrl}
             >
-              <X className="h-4 w-4" />
+              {copiedTarget === 'share-link' ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <Link2 className="h-3.5 w-3.5" style={{ color: 'var(--fg-muted)' }} />
+              )}
+              <span>{copiedTarget === 'share-link' ? t.copiedShort : t.drawerCopyLink}</span>
             </button>
           </div>
         </div>

@@ -44,6 +44,15 @@ export const COPY = {
     repoAll: '全部仓库',
     trackAll: '全部赛道',
     onlyGoodFirst: '新手友好',
+    viewLabel: '视图密度',
+    viewCard: '卡片',
+    viewCompact: '紧凑',
+    sortLabel: '排序方式',
+    sortUpdated: '最近更新',
+    sortNewest: '最新发布',
+    sortDiscussed: '讨论最多',
+    sortGoodFirst: '新手友好优先',
+    updatedPrefix: '更新于',
     statusAvailable: '可认领',
     statusClaimed: '开发中',
     statusBlocked: '阻塞',
@@ -69,6 +78,7 @@ export const COPY = {
     drawerTerminal: '终端一键认领（gh CLI）',
     copyCmd: '复制',
     drawerClaimBtn: '复制认领指令并打开 Issue',
+    drawerCopyLink: '复制任务链接',
     drawerPromptSection: 'STEP 02 · AI 编程代理任务包',
     drawerPromptModePure: '纯任务 Prompt',
     drawerPromptModeCli: '含 CLI 认领流',
@@ -86,6 +96,7 @@ export const COPY = {
     toastPromptCopied: '已复制 #{num} AI Agent 任务包，可直接粘贴给编程代理！',
     toastCmdCopied: '已复制命令到剪贴板！',
     toastPathCopied: '已复制路径：{path}',
+    toastLinkCopied: '已复制 #{num} 任务直达链接，分享后将直接打开详情！',
     loadError: '加载 community-data.json 失败',
     retryAction: '重新加载',
   },
@@ -126,6 +137,15 @@ export const COPY = {
     repoAll: 'All Repos',
     trackAll: 'All Tracks',
     onlyGoodFirst: 'Good First Issue',
+    viewLabel: 'View density',
+    viewCard: 'Cards',
+    viewCompact: 'Compact',
+    sortLabel: 'Sort tasks',
+    sortUpdated: 'Recently Updated',
+    sortNewest: 'Newest',
+    sortDiscussed: 'Most Discussed',
+    sortGoodFirst: 'Good First Priority',
+    updatedPrefix: 'Updated',
     statusAvailable: 'Available',
     statusClaimed: 'Claimed',
     statusBlocked: 'Blocked',
@@ -151,6 +171,7 @@ export const COPY = {
     drawerTerminal: 'Terminal Claim (gh CLI)',
     copyCmd: 'Copy',
     drawerClaimBtn: 'Copy Claim Command & Open Issue',
+    drawerCopyLink: 'Copy Task Link',
     drawerPromptSection: 'STEP 02 · AI AGENT TASK PACK',
     drawerPromptModePure: 'Pure Prompt',
     drawerPromptModeCli: 'CLI + Agent',
@@ -168,6 +189,7 @@ export const COPY = {
     toastPromptCopied: 'Copied #{num} AI Agent Task Pack! Paste it into your coding agent.',
     toastCmdCopied: 'Copied command to clipboard!',
     toastPathCopied: 'Copied file path: {path}',
+    toastLinkCopied: 'Copied direct link to #{num}! Opening it jumps straight to this task.',
     loadError: 'Failed to load community-data.json',
     retryAction: 'Reload',
   },
@@ -215,4 +237,33 @@ export function badgeInfo(badge: ContributorBadge, locale: Locale): { title: str
     case 'core-builder':
       return { title: 'Core Builder', tip: 'At least 5 merged PRs' }
   }
+}
+
+export function formatRelativeTime(iso: string | undefined | null, locale: Locale, nowMs = Date.now()): string {
+  if (!iso) return ''
+  const parsed = Date.parse(iso)
+  if (!Number.isFinite(parsed)) return ''
+  const diffSec = Math.floor((nowMs - parsed) / 1000)
+
+  if (diffSec < 60) {
+    return locale === 'zh-CN' ? '刚刚' : 'just now'
+  }
+  const mins = Math.floor(diffSec / 60)
+  if (mins < 60) {
+    return locale === 'zh-CN' ? `${mins} 分钟前` : `${mins}m ago`
+  }
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) {
+    return locale === 'zh-CN' ? `${hours} 小时前` : `${hours}h ago`
+  }
+  const days = Math.floor(hours / 24)
+  if (days < 30) {
+    return locale === 'zh-CN' ? `${days} 天前` : `${days}d ago`
+  }
+  const months = Math.floor(days / 30)
+  if (months < 12) {
+    return locale === 'zh-CN' ? `${months} 个月前` : `${months}mo ago`
+  }
+  const years = Math.floor(days / 365)
+  return locale === 'zh-CN' ? `${years} 年前` : `${years}y ago`
 }
