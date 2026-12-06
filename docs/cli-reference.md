@@ -25,6 +25,22 @@ node cli/bin/taskdock.mjs <command> [options]
 
 ---
 
+## Global Options
+
+Available standalone or alongside any command:
+
+| Option | Purpose |
+|---|---|
+| `-h, --help` | Print the full usage help and exit |
+| `-v, --version` | Print the current TaskDock CLI version (e.g. `0.3.3`) and exit with code `0` — handy for CI scripts and `npx` version checks |
+
+```sh
+taskdock --version   # 0.3.3
+taskdock -v          # 0.3.3
+```
+
+---
+
 ## Snapshot Auto-Resolution (`--source`)
 
 `list`, `prompt`, `claim`, and `doctor` load task metadata from `community-data.json` using the following resolution order:

@@ -1076,6 +1076,15 @@ async function runTests() {
     assert.notEqual(badSeedRes.status, 0)
     assert.match(badSeedRes.stderr, /missing non-empty "verifyCmd"/)
 
+    // 15. Test `-v` / `--version` (prints current version, exit code 0) and help listing
+    const versionLongOut = runCli(['--version'])
+    assert.match(versionLongOut, /^0\.3\.3\r?\n$/)
+    const versionShortRes = runCliRaw(['-v'])
+    assert.equal(versionShortRes.status, 0, `Expected -v to exit 0, stderr: ${versionShortRes.stderr}`)
+    assert.equal(versionShortRes.stdout, versionLongOut)
+    const helpWithVersion = runCli(['--help'])
+    assert.match(helpWithVersion, /-v, --version\s+Print the TaskDock CLI version/)
+
     console.log(
       'cli_test: OK (init[full/headless/dry-run/sync-templates/bug-triage/pr-guard/task-lint/github/seed] + doctor[legacy] + python fallback + list + prompt[multiline] + claim + seed)',
     )

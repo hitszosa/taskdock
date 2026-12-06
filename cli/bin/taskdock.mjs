@@ -10,6 +10,7 @@ import readline from 'node:readline/promises'
 import process from 'node:process'
 
 const DEFAULT_REF = 'v0.3'
+const VERSION = '0.3.3'
 const VALID_STATUSES = new Set(['available', 'claimed', 'blocked', 'done', 'all'])
 const VALID_LOCALES = new Set(['zh-CN', 'en'])
 const VALID_PROMPT_MODES = new Set(['pure', 'cli'])
@@ -17,7 +18,7 @@ const VALID_MODES = new Set(['full', 'headless'])
 const VALID_SNAPSHOT_OUTPUTS = new Set(['artifact', 'branch', 'both'])
 
 function printHelp() {
-  console.log(`TaskDock CLI v0.3.3
+  console.log(`TaskDock CLI v${VERSION}
 
 Usage:
   taskdock init [options]
@@ -93,6 +94,7 @@ Seed Options:
 
 General Options:
   -h, --help            Show this help message
+  -v, --version         Print the TaskDock CLI version
 `)
 }
 
@@ -146,6 +148,7 @@ function parseArgs(argv) {
     json: false,
     dryRun: false,
     help: false,
+    version: false,
   }
 
   let i = 0
@@ -184,6 +187,8 @@ function parseArgs(argv) {
       opts.json = true
     } else if (token === '--dry-run') {
       opts.dryRun = true
+    } else if (token === '-v' || token === '--version') {
+      opts.version = true
     } else if (token.startsWith('--')) {
       const eqIdx = token.indexOf('=')
       if (eqIdx !== -1) {
@@ -2883,6 +2888,10 @@ async function runInit(opts) {
 
 async function main() {
   const opts = parseArgs(process.argv)
+  if (opts.version) {
+    console.log(VERSION)
+    return
+  }
   if (opts.help || !opts.command) {
     printHelp()
     return
