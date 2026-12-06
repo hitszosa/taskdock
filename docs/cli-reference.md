@@ -23,6 +23,10 @@ node cli/bin/taskdock.mjs <command> [options]
 | `taskdock claim <issue>` | Post a claim command via `gh issue comment` (or print fallback command & URL) |
 | `taskdock seed --file <path>` | Bulk-validate and idempotently create structured 4-section `[Task]` issues from a JSON or Markdown file via `gh` |
 
+### General Options
+- `-v, --version`: Print the installed TaskDock CLI version (e.g. `0.3.3`) and exit with code `0`.
+- `-h, --help`: Print CLI usage and options help.
+
 ---
 
 ## Snapshot Auto-Resolution (`--source`)
