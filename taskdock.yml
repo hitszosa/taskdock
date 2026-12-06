@@ -51,8 +51,8 @@ governance:
       - "bug"
   prGuard:
     enabled: true
-    mode: warn
-    autoClose: false
+    mode: enforce
+    autoClose: true
     exemptMaintainers: true
     vouch:
       enabled: auto

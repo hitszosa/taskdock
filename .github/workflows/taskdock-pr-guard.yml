@@ -11,8 +11,9 @@ permissions:
 
 jobs:
   guard:
-    uses: ./.github/workflows/reusable-pr-guard.yml
+    uses: hitszosa/taskdock/.github/workflows/reusable-pr-guard.yml@main
     with:
       config_path: taskdock.yml
+      taskdock_repo: hitszosa/taskdock
       taskdock_ref: main
     secrets: inherit
