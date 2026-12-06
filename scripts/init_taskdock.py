@@ -520,7 +520,7 @@ def build_starter_issue(repo: str, locale: str, canonical_labels: list[dict[str,
 
 ### Verify Command
 ```sh
-npx github:kajimi16/taskdock doctor --skip-remote
+npx github:hitszosa/taskdock doctor --skip-remote
 ```
 """,
         }
@@ -542,7 +542,7 @@ Customize `taskdock.yml` (`project.tagline`, `tracks`, and `roadmap`) and `AGENT
 
 ### Verify Command
 ```sh
-npx github:kajimi16/taskdock doctor --skip-remote
+npx github:hitszosa/taskdock doctor --skip-remote
 ```
 """,
     }
@@ -1487,7 +1487,7 @@ permissions:
 
 jobs:
   claim:
-    uses: kajimi16/taskdock/.github/workflows/reusable-claim.yml@{ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-claim.yml@{ref}
     secrets: inherit
 """
 
@@ -1505,7 +1505,7 @@ permissions:
 
 jobs:
   stale:
-    uses: kajimi16/taskdock/.github/workflows/reusable-stale-claims.yml@{ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-stale-claims.yml@{ref}
     secrets: inherit
 """
 
@@ -1525,7 +1525,7 @@ permissions:
 
 jobs:
   reconcile:
-    uses: kajimi16/taskdock/.github/workflows/reusable-reconcile.yml@{ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-reconcile.yml@{ref}
     with:
       taskdock_ref: {ref}
     secrets: inherit
@@ -1543,7 +1543,7 @@ permissions:
 
 jobs:
   hygiene:
-    uses: kajimi16/taskdock/.github/workflows/reusable-pr-hygiene.yml@{ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-pr-hygiene.yml@{ref}
     with:
       taskdock_ref: {ref}
     secrets: inherit
@@ -1571,7 +1571,7 @@ permissions:
 
 jobs:
   portal:
-    uses: kajimi16/taskdock/.github/workflows/reusable-portal-publish.yml@{ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-portal-publish.yml@{ref}
     with:
       taskdock_ref: {ref}
       deploy: ${{{{ github.event_name != 'pull_request' }}}}
@@ -1592,7 +1592,7 @@ permissions:
 
 jobs:
   bug-triage:
-    uses: kajimi16/taskdock/.github/workflows/reusable-bug-triage.yml@{ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-bug-triage.yml@{ref}
     with:
       config_path: taskdock.yml
 """
@@ -1699,7 +1699,7 @@ concurrency:
 
 jobs:
   snapshot:
-    uses: kajimi16/taskdock/.github/workflows/reusable-snapshot.yml@{ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-snapshot.yml@{ref}
     with:
       taskdock_ref: {ref}
       output: {snapshot_output}
@@ -1721,7 +1721,7 @@ permissions:
 
 jobs:
   guard:
-    uses: kajimi16/taskdock/.github/workflows/reusable-pr-guard.yml@{ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-pr-guard.yml@{ref}
     with:
       config_path: taskdock.yml
       taskdock_ref: {ref}
@@ -1740,7 +1740,7 @@ permissions:
 
 jobs:
   lint:
-    uses: kajimi16/taskdock/.github/workflows/reusable-task-lint.yml@{ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-task-lint.yml@{ref}
     with:
       config_path: taskdock.yml
       taskdock_ref: {ref}
@@ -1953,7 +1953,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.headless and args.snapshot_output in ("branch", "both"):
         raw_url = build_raw_branch_data_url(repo, "taskdock-data", "data/community-data.json")
         print("\nEmbed <taskdock-board> into any HTML / VitePress / Docusaurus / Astro page:")
-        print('  <script type="module" src="https://kajimi16.github.io/taskdock/embed/taskdock-board.js"></script>')
+        print('  <script type="module" src="https://hitszosa.github.io/taskdock/embed/taskdock-board.js"></script>')
         print(f'  <taskdock-board src="{raw_url}" locale="auto" theme="auto"></taskdock-board>')
     return 0
 

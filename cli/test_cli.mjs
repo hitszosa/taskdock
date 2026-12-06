@@ -45,12 +45,12 @@ function buildFixtureSnapshot() {
       accentColor: '#2563EB',
       basePath: '/taskdock/',
       logo: null,
-      repos: ['kajimi16/taskdock'],
-      primaryRepo: 'kajimi16/taskdock',
+      repos: ['hitszosa/taskdock'],
+      primaryRepo: 'hitszosa/taskdock',
       links: {
-        docs: 'https://github.com/kajimi16/taskdock#readme',
-        discussions: 'https://github.com/kajimi16/taskdock/discussions',
-        releases: 'https://github.com/kajimi16/taskdock/releases',
+        docs: 'https://github.com/hitszosa/taskdock#readme',
+        discussions: 'https://github.com/hitszosa/taskdock/discussions',
+        releases: 'https://github.com/hitszosa/taskdock/releases',
       },
     },
     governance: {
@@ -77,13 +77,13 @@ function buildFixtureSnapshot() {
     tasks: [
       {
         number: 2,
-        repo: 'kajimi16/taskdock',
+        repo: 'hitszosa/taskdock',
         repoShort: 'taskdock',
         kind: 'task',
         title: 'Standalone CLI for listing, claiming and generating AI task packs',
         rawTitle: '[Task] Standalone CLI for listing, claiming and generating AI task packs',
-        url: 'https://github.com/kajimi16/taskdock/issues/2',
-        commentUrl: 'https://github.com/kajimi16/taskdock/issues/2#new_comment_field',
+        url: 'https://github.com/hitszosa/taskdock/issues/2',
+        commentUrl: 'https://github.com/hitszosa/taskdock/issues/2#new_comment_field',
         state: 'open',
         status: 'available',
         track: 'cli',
@@ -101,13 +101,13 @@ function buildFixtureSnapshot() {
       },
       {
         number: 3,
-        repo: 'kajimi16/taskdock',
+        repo: 'hitszosa/taskdock',
         repoShort: 'taskdock',
         kind: 'task',
         title: 'Add reusable bug triage workflow',
         rawTitle: '[Task] Add reusable bug triage workflow',
-        url: 'https://github.com/kajimi16/taskdock/issues/3',
-        commentUrl: 'https://github.com/kajimi16/taskdock/issues/3#new_comment_field',
+        url: 'https://github.com/hitszosa/taskdock/issues/3',
+        commentUrl: 'https://github.com/hitszosa/taskdock/issues/3#new_comment_field',
         state: 'open',
         status: 'claimed',
         track: 'engine',
@@ -125,13 +125,13 @@ function buildFixtureSnapshot() {
       },
       {
         number: 4,
-        repo: 'kajimi16/taskdock',
+        repo: 'hitszosa/taskdock',
         repoShort: 'taskdock',
         kind: 'task',
         title: 'Multi-org token federation discussion',
         rawTitle: '[Task] Multi-org token federation discussion',
-        url: 'https://github.com/kajimi16/taskdock/issues/4',
-        commentUrl: 'https://github.com/kajimi16/taskdock/issues/4#new_comment_field',
+        url: 'https://github.com/hitszosa/taskdock/issues/4',
+        commentUrl: 'https://github.com/hitszosa/taskdock/issues/4#new_comment_field',
         state: 'open',
         status: 'blocked',
         track: 'engine',
@@ -149,13 +149,13 @@ function buildFixtureSnapshot() {
       },
       {
         number: 5,
-        repo: 'kajimi16/taskdock',
+        repo: 'hitszosa/taskdock',
         repoShort: 'taskdock',
         kind: 'bug',
         title: 'Toast message overflows on narrow viewports',
         rawTitle: '[Bug] Toast message overflows on narrow viewports',
-        url: 'https://github.com/kajimi16/taskdock/issues/5',
-        commentUrl: 'https://github.com/kajimi16/taskdock/issues/5#new_comment_field',
+        url: 'https://github.com/hitszosa/taskdock/issues/5',
+        commentUrl: 'https://github.com/hitszosa/taskdock/issues/5#new_comment_field',
         state: 'open',
         status: 'available',
         track: 'portal',
@@ -173,13 +173,13 @@ function buildFixtureSnapshot() {
       },
       {
         number: 6,
-        repo: 'kajimi16/taskdock',
+        repo: 'hitszosa/taskdock',
         repoShort: 'taskdock',
         kind: 'task',
         title: 'Bootstrap portal scaffolding',
         rawTitle: '[Task] Bootstrap portal scaffolding',
-        url: 'https://github.com/kajimi16/taskdock/issues/6',
-        commentUrl: 'https://github.com/kajimi16/taskdock/issues/6#new_comment_field',
+        url: 'https://github.com/hitszosa/taskdock/issues/6',
+        commentUrl: 'https://github.com/hitszosa/taskdock/issues/6#new_comment_field',
         state: 'closed',
         status: 'done',
         track: 'portal',
@@ -322,7 +322,7 @@ async function runTests() {
     // 4. Test `taskdock prompt` (exact parity with portal/src/utils/agentPrompt.ts)
     const promptZhPure = runCli(['prompt', '2', '--source', fixturePath, '--locale', 'zh-CN', '--mode', 'pure']).trimEnd()
     const expectedZhPure = [
-      '请帮我完成 kajimi16/taskdock 的社区任务 #2：Standalone CLI for listing, claiming and generating AI task packs',
+      '请帮我完成 hitszosa/taskdock 的社区任务 #2：Standalone CLI for listing, claiming and generating AI task packs',
       '',
       '背景与目标：',
       'Extend cli/bin/taskdock.mjs with list, prompt, and claim subcommands.',
@@ -339,14 +339,14 @@ async function runTests() {
     const promptZhCli = runCli(['prompt', '2', '--source', fixturePath, '--locale', 'zh-CN', '--mode', 'cli']).trimEnd()
     assert.ok(
       promptZhCli.includes(
-        '0. 先认领任务防撞车：gh issue comment 2 --repo kajimi16/taskdock --body "/claim"',
+        '0. 先认领任务防撞车：gh issue comment 2 --repo hitszosa/taskdock --body "/claim"',
       ),
     )
     assert.ok(promptZhCli.includes('1. 先阅读仓库根目录规范文档（AGENTS.md, CONTRIBUTING.md）'))
 
     const promptEnPure = runCli(['prompt', '2', '--source', fixturePath, '--locale', 'en', '--mode', 'pure']).trimEnd()
     const expectedEnPure = [
-      'Please complete task #2 in kajimi16/taskdock: Standalone CLI for listing, claiming and generating AI task packs',
+      'Please complete task #2 in hitszosa/taskdock: Standalone CLI for listing, claiming and generating AI task packs',
       '',
       'Goal & Context:',
       'Extend cli/bin/taskdock.mjs with list, prompt, and claim subcommands.',
@@ -363,13 +363,13 @@ async function runTests() {
     // Bug issue with fallback entries, checklist, defaultVerifyCmd, summary fallback, and cli mode in en
     const promptEnBugCli = runCli(['prompt', '#5', '--source', fixturePath, '--locale', 'en', '--mode', 'cli']).trimEnd()
     const expectedEnBugCli = [
-      'Please fix bug issue #5 in kajimi16/taskdock: Toast message overflows on narrow viewports',
+      'Please fix bug issue #5 in hitszosa/taskdock: Toast message overflows on narrow viewports',
       '',
       'Goal & Context:',
       'Long toast text wraps poorly on mobile screens.',
       '',
       'Instructions:',
-      '0. Claim the issue first: gh issue comment 5 --repo kajimi16/taskdock --body "/claim"',
+      '0. Claim the issue first: gh issue comment 5 --repo hitszosa/taskdock --body "/claim"',
       '1. Read repository guidelines (AGENTS.md, CONTRIBUTING.md) first and respect module boundaries & privacy rules.',
       '2. Recommended entry files (keep edits strictly scoped here; avoid touching unrelated files, CI workflows, or lockfiles):\n   - Search the relevant module directory first',
       '3. Acceptance checklist:\n   - [ ] Implement the goal and add matching unit tests',
@@ -380,8 +380,8 @@ async function runTests() {
 
     // 5. Test `taskdock claim`
     const claimDryOut = runCli(['claim', '2', '--source', fixturePath, '--dry-run'])
-    assert.match(claimDryOut, /Issue URL:\s+https:\/\/github\.com\/kajimi16\/taskdock\/issues\/2/)
-    assert.match(claimDryOut, /Command:\s+gh issue comment 2 --repo kajimi16\/taskdock --body "\/claim"/)
+    assert.match(claimDryOut, /Issue URL:\s+https:\/\/github\.com\/hitszosa\/taskdock\/issues\/2/)
+    assert.match(claimDryOut, /Command:\s+gh issue comment 2 --repo hitszosa\/taskdock --body "\/claim"/)
     assert.match(claimDryOut, /\[dry-run\]/)
 
     const claimOverrideOut = runCli([
@@ -402,8 +402,8 @@ async function runTests() {
     })
     assert.equal(claimNoGhRes.status, 0, `Expected exit 0 when gh absent, stderr: ${claimNoGhRes.stderr}`)
     assert.match(claimNoGhRes.stdout, /GitHub CLI \(gh\) is not installed or not in PATH/)
-    assert.match(claimNoGhRes.stdout, /gh issue comment 2 --repo kajimi16\/taskdock --body "\/claim"/)
-    assert.match(claimNoGhRes.stdout, /https:\/\/github\.com\/kajimi16\/taskdock\/issues\/2/)
+    assert.match(claimNoGhRes.stdout, /gh issue comment 2 --repo hitszosa\/taskdock --body "\/claim"/)
+    assert.match(claimNoGhRes.stdout, /https:\/\/github\.com\/hitszosa\/taskdock\/issues\/2/)
 
     // Auto-resolve repo & claim command from taskdock.yml via --dir (no local community-data.json)
     const claimFromYmlOut = runCli(['claim', '7', '--dir', nodeOut, '--dry-run'])
@@ -887,12 +887,12 @@ async function runTests() {
     fs.writeFileSync(path.join(legacyDir, '.github', 'pull_request_template.md'), 'Closes #\n', 'utf8')
     fs.writeFileSync(
       path.join(legacyDir, '.github', 'workflows', 'issue-claim.yml'),
-      'jobs:\n  claim:\n    uses: kajimi16/taskdock/.github/workflows/reusable-claim.yml@v0.2\n',
+      'jobs:\n  claim:\n    uses: hitszosa/taskdock/.github/workflows/reusable-claim.yml@v0.2\n',
       'utf8',
     )
     fs.writeFileSync(
       path.join(legacyDir, '.github', 'workflows', 'issue-claim-stale.yml'),
-      'jobs:\n  stale:\n    uses: kajimi16/taskdock/.github/workflows/reusable-stale-claims.yml@v0.2\n',
+      'jobs:\n  stale:\n    uses: hitszosa/taskdock/.github/workflows/reusable-stale-claims.yml@v0.2\n',
       'utf8',
     )
     fs.writeFileSync(path.join(legacyDir, '.github', 'workflows', 'task-reconciler.yml'), 'name: Custom Reconcile\n', 'utf8')

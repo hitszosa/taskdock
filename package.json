@@ -1,6 +1,6 @@
 {
   "name": "taskdock",
-  "version": "0.3.1",
+  "version": "0.3.3",
   "description": "AI-native open-source community workbench: zero-server task board, Anti-Slop PR guardrails, headless snapshot engine, and CLI.",
   "license": "MIT",
   "type": "module",
@@ -28,6 +28,6 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/kajimi16/taskdock.git"
+    "url": "https://github.com/hitszosa/taskdock.git"
   }
 }

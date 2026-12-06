@@ -583,7 +583,7 @@ export class TaskDockBoardElement extends HTMLElement {
         h('span', null, snap?.generatedAt ? formatRelativeTime(snap.generatedAt, locale) : ''),
         h(
           'a',
-          { href: 'https://github.com/kajimi16/taskdock', target: '_blank', rel: 'noopener noreferrer' },
+          { href: 'https://github.com/hitszosa/taskdock', target: '_blank', rel: 'noopener noreferrer' },
           t.poweredBy,
         ),
       ),

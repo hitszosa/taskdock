@@ -187,7 +187,7 @@ function sampleSnapshot() {
       name: 'TaskDock',
       locale: 'zh-CN',
       accentColor: '#2563EB',
-      repos: ['kajimi16/taskdock'],
+      repos: ['hitszosa/taskdock'],
     },
     governance: {
       claimCommands: ['/claim', '/认领'],
@@ -204,12 +204,12 @@ function sampleSnapshot() {
     tasks: [
       {
         number: 2,
-        repo: 'kajimi16/taskdock',
+        repo: 'hitszosa/taskdock',
         repoShort: 'taskdock',
         kind: 'task',
         title: 'Standalone CLI for listing, claiming and generating AI task packs',
-        url: 'https://github.com/kajimi16/taskdock/issues/2',
-        commentUrl: 'https://github.com/kajimi16/taskdock/issues/2#new_comment_field',
+        url: 'https://github.com/hitszosa/taskdock/issues/2',
+        commentUrl: 'https://github.com/hitszosa/taskdock/issues/2#new_comment_field',
         state: 'open',
         status: 'available',
         track: 'cli',
@@ -228,7 +228,7 @@ function sampleSnapshot() {
       },
       {
         number: 9,
-        repo: 'kajimi16/taskdock',
+        repo: 'hitszosa/taskdock',
         repoShort: 'taskdock',
         kind: 'task',
         title: 'XSS test <img src=x onerror=alert(1)>',
@@ -267,7 +267,7 @@ test('zero innerHTML anywhere in board/src and gzip size <= 12 KB', () => {
 })
 
 test('URL and hex color sanitization strictly reject unsafe protocols and CSS injections', () => {
-  assert.equal(mod.safeHttpUrl('https://github.com/kajimi16/taskdock/issues/1'), 'https://github.com/kajimi16/taskdock/issues/1')
+  assert.equal(mod.safeHttpUrl('https://github.com/hitszosa/taskdock/issues/1'), 'https://github.com/hitszosa/taskdock/issues/1')
   assert.equal(mod.safeHttpUrl('http://127.0.0.1:8080/data.json'), 'http://127.0.0.1:8080/data.json')
   assert.equal(mod.safeHttpUrl('javascript:alert(1)'), '')
   assert.equal(mod.safeHttpUrl('JAVASCRIPT:void(0)'), '')
@@ -352,7 +352,7 @@ test('<taskdock-board> custom element renders safely, blocks XSS URLs, opens dra
   assert.ok(
     el.shadowRoot
       .findAll((n) => n.tagName === 'A')
-      .some((a) => a.getAttribute('href') === 'https://github.com/kajimi16/taskdock/issues/2'),
+      .some((a) => a.getAttribute('href') === 'https://github.com/hitszosa/taskdock/issues/2'),
   )
 
   // Verify theme attribute sync & host dark class sync

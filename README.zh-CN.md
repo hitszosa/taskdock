@@ -4,13 +4,13 @@
 
 ### AI 时代开源社区协作工作台 — 零服务器 · 零 LLM 成本
 
-[![TaskDock CI](https://img.shields.io/github/actions/workflow/status/kajimi16/taskdock/ci.yml?branch=main&label=CI&style=flat-square)](https://github.com/kajimi16/taskdock/actions/workflows/ci.yml)
-[![Latest Tag](https://img.shields.io/github/v/tag/kajimi16/taskdock?label=version&color=2563EB&style=flat-square)](https://github.com/kajimi16/taskdock/tags)
+[![TaskDock CI](https://img.shields.io/github/actions/workflow/status/hitszosa/taskdock/ci.yml?branch=main&label=CI&style=flat-square)](https://github.com/hitszosa/taskdock/actions/workflows/ci.yml)
+[![Latest Tag](https://img.shields.io/github/v/tag/hitszosa/taskdock?label=version&color=2563EB&style=flat-square)](https://github.com/hitszosa/taskdock/tags)
 [![Zero Cost](https://img.shields.io/badge/Server_%26_LLM_Cost-%240-10B981?style=flat-square)](#为什么需要-taskdock)
 [![Embed Size](https://img.shields.io/badge/%3Ctaskdock--board%3E-10.4_KB_gzip-7C3AED?style=flat-square)](./docs/embed-board.md)
-[![License: MIT](https://img.shields.io/github/license/kajimi16/taskdock?style=flat-square)](./LICENSE)
+[![License: MIT](https://img.shields.io/github/license/hitszosa/taskdock?style=flat-square)](./LICENSE)
 
-[English README](./README.md) · [在线 Dogfooding 门户](https://kajimi16.github.io/taskdock/) · [嵌入式 `<taskdock-board>`](./docs/embed-board.md) · [数据契约规范](./docs/data-contract.md) · [CLI 命令参考](./docs/cli-reference.md) · [Bug 自动转任务](./docs/bug-triage.md)
+[English README](./README.md) · [在线 Dogfooding 门户](https://hitszosa.github.io/taskdock/) · [嵌入式 `<taskdock-board>`](./docs/embed-board.md) · [数据契约规范](./docs/data-contract.md) · [CLI 命令参考](./docs/cli-reference.md) · [Bug 自动转任务](./docs/bug-triage.md)
 
 </div>
 
@@ -83,14 +83,14 @@ TaskDock 用确定性 GitHub Actions 与开放协议一次解决两端问题：
 
 ### 方案 A：完整模式（治理工作流 + 内置双语门户）
 ```sh
-npx github:kajimi16/taskdock init --with-pr-guard --with-task-lint --github --seed-starter
+npx github:hitszosa/taskdock init --with-pr-guard --with-task-lint --github --seed-starter
 ```
 
 <details>
 <summary>使用纯 Python 3 零依赖脚本替代 Node.js</summary>
 
 ```sh
-curl -sSL https://raw.githubusercontent.com/kajimi16/taskdock/v0.3/scripts/init_taskdock.py -o init_taskdock.py
+curl -sSL https://raw.githubusercontent.com/hitszosa/taskdock/v0.3/scripts/init_taskdock.py -o init_taskdock.py
 python3 init_taskdock.py --with-pr-guard --with-task-lint --github --seed-starter
 ```
 
@@ -98,12 +98,12 @@ python3 init_taskdock.py --with-pr-guard --with-task-lint --github --seed-starte
 
 ### 方案 B：Headless 无头模式 + 一行嵌入 `<taskdock-board>`
 ```sh
-npx github:kajimi16/taskdock init --headless --snapshot-output branch --with-pr-guard --with-task-lint --github
+npx github:hitszosa/taskdock init --headless --snapshot-output branch --with-pr-guard --with-task-lint --github
 ```
 
 在任意 VitePress / Docusaurus / Astro / Hugo / 静态 HTML 页面中粘贴即可生效（[完整嵌入与主题定制指南](./docs/embed-board.md)）：
 ```html
-<script type="module" src="https://kajimi16.github.io/taskdock/embed/taskdock-board.js"></script>
+<script type="module" src="https://hitszosa.github.io/taskdock/embed/taskdock-board.js"></script>
 <taskdock-board
   src="https://raw.githubusercontent.com/<owner>/<repo>/taskdock-data/data/community-data.json"
   locale="auto"
@@ -116,15 +116,15 @@ npx github:kajimi16/taskdock init --headless --snapshot-output branch --with-pr-
 
 ### 提交推送并运行体检
 ```sh
-npx github:kajimi16/taskdock doctor
+npx github:hitszosa/taskdock doctor
 ```
 `doctor` 同时适配新仓库与存量仓库：自动按 `.github/workflows/*.yml` 中的 `reusable-*.yml` 引用识别自定义工作流文件名，并支持在 `taskdock.yml` 中配置 `agent.issueTemplate`。
 
 ### 贡献者日常 CLI
 ```sh
-npx github:kajimi16/taskdock list --status available --good-first
-npx github:kajimi16/taskdock prompt 12 --locale zh-CN --mode cli
-npx github:kajimi16/taskdock claim 12
+npx github:hitszosa/taskdock list --status available --good-first
+npx github:hitszosa/taskdock prompt 12 --locale zh-CN --mode cli
+npx github:hitszosa/taskdock claim 12
 ```
 
 ---

@@ -82,7 +82,7 @@ export function Footer({ project, generatedAt, locale }: FooterProps) {
 
         <div className="flex items-center gap-3">
           <a
-            href="https://github.com/kajimi16/taskdock"
+            href="https://github.com/hitszosa/taskdock"
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1 font-medium transition-colors hover:text-[var(--fg)]"

@@ -1,6 +1,6 @@
 {
   "name": "@taskdock/board",
-  "version": "0.3.1",
+  "version": "0.3.3",
   "description": "Zero-dependency Shadow DOM Web Component (<taskdock-board>) for embedding TaskDock community-data.json task boards into any website or docs portal.",
   "license": "MIT",
   "type": "module",
@@ -37,7 +37,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/kajimi16/taskdock.git",
+    "url": "https://github.com/hitszosa/taskdock.git",
     "directory": "board"
   },
   "devDependencies": {

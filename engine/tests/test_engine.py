@@ -46,7 +46,7 @@ class YamlLiteTest(unittest.TestCase):
           accentColor: "#2563EB"
           enabled: true
           repos:
-            - kajimi16/taskdock
+            - hitszosa/taskdock
             - kajimi16/other
         inline: ["a", "b,c", 42]
         """
@@ -54,7 +54,7 @@ class YamlLiteTest(unittest.TestCase):
         self.assertEqual(parsed["schema"], 1)
         self.assertEqual(parsed["project"]["name"], "TaskDock")
         self.assertTrue(parsed["project"]["enabled"])
-        self.assertEqual(parsed["project"]["repos"], ["kajimi16/taskdock", "kajimi16/other"])
+        self.assertEqual(parsed["project"]["repos"], ["hitszosa/taskdock", "kajimi16/other"])
         self.assertEqual(parsed["inline"], ["a", "b,c", 42])
 
     def test_rejects_tabs_in_indentation(self):
@@ -73,7 +73,7 @@ class ConfigTest(unittest.TestCase):
     def test_repo_root_config_is_valid(self):
         cfg = load_config(Path(__file__).resolve().parents[2] / "taskdock.yml")
         self.assertEqual(cfg["project"]["name"], "TaskDock")
-        self.assertEqual(cfg["project"]["primaryRepo"], "kajimi16/taskdock")
+        self.assertEqual(cfg["project"]["primaryRepo"], "hitszosa/taskdock")
         self.assertEqual(cfg["project"]["basePath"], "/taskdock/")
         self.assertEqual([t["key"] for t in cfg["tracks"]], ["engine", "portal", "cli"])
 
@@ -190,7 +190,7 @@ node cli/test_cli.mjs
                 "assignees": [],
                 "body": en_body,
             },
-            "kajimi16/taskdock",
+            "hitszosa/taskdock",
             self.cfg,
         )
         self.assertIsNotNone(task)
@@ -256,7 +256,7 @@ node cli/test_cli.mjs
         }
 
         # Default config (includeInPortal=True) includes raw bugs with kind='bug'
-        default_task = issue_to_task(raw_bug, "kajimi16/taskdock", self.cfg)
+        default_task = issue_to_task(raw_bug, "hitszosa/taskdock", self.cfg)
         self.assertIsNotNone(default_task)
         assert default_task is not None
         self.assertEqual(default_task["kind"], "bug")
@@ -275,13 +275,13 @@ node cli/test_cli.mjs
                 "includeInPortal": False,
             },
         )
-        self.assertIsNone(issue_to_task(raw_bug, "kajimi16/taskdock", gated_cfg))
-        self.assertIsNone(issue_to_task(custom_trigger_bug, "kajimi16/taskdock", gated_cfg))
+        self.assertIsNone(issue_to_task(raw_bug, "hitszosa/taskdock", gated_cfg))
+        self.assertIsNone(issue_to_task(custom_trigger_bug, "hitszosa/taskdock", gated_cfg))
 
         # Once triaged with targetLabel, the bug enters the portal snapshot as kind='bug'
         snap = build_snapshot_from_raw(
             gated_cfg,
-            {"kajimi16/taskdock": [raw_bug, custom_trigger_bug, triaged_bug]},
+            {"hitszosa/taskdock": [raw_bug, custom_trigger_bug, triaged_bug]},
             {},
             {},
         )
@@ -297,7 +297,7 @@ node cli/test_cli.mjs
             gated_cfg["governance"],
             bugTriage=dict(gated_cfg["governance"]["bugTriage"], includeInPortal=True),
         )
-        defect_task = issue_to_task(custom_trigger_bug, "kajimi16/taskdock", open_trigger_cfg)
+        defect_task = issue_to_task(custom_trigger_bug, "hitszosa/taskdock", open_trigger_cfg)
         self.assertIsNotNone(defect_task)
         assert defect_task is not None
         self.assertEqual(defect_task["kind"], "bug")
@@ -685,7 +685,7 @@ class GitHubClientTest(unittest.TestCase):
             self.assertEqual([x["number"] for x in third_pass], [1, 2, 3])
 
     def test_generator_paginates_issues_prs_and_contributors_and_supports_cache_dir_cli(self):
-        repo = "kajimi16/taskdock"
+        repo = "hitszosa/taskdock"
         routes = {
             f"https://api.github.com/repos/{repo}/issues?state=all&per_page=100": (
                 [
@@ -795,7 +795,7 @@ class GitHubClientTest(unittest.TestCase):
         self.assertEqual(exhausted_sleeps, [0.5, 1.0])
 
     def test_reconciler_paginates_via_link_and_handles_apply_with_idempotent_404_delete(self):
-        repo = "kajimi16/taskdock"
+        repo = "hitszosa/taskdock"
         calls: List[tuple[str, str, Any]] = []
 
         def fake_opener(req, timeout=None):
@@ -834,11 +834,11 @@ class GitHubClientTest(unittest.TestCase):
     def test_reconciler_auto_closes_open_issue_referenced_by_merged_pr(self):
         from engine.reconcile import extract_merged_pr_closures
 
-        repo = "kajimi16/taskdock"
+        repo = "hitszosa/taskdock"
         prs = [
             {"number": 42, "merged_at": "2026-12-03T10:00:00Z", "title": "fix", "body": "Closes #15\nFixes other/repo#16"},
             {"number": 43, "merged_at": None, "title": "abandoned", "body": "Closes #17"},
-            {"number": 44, "merged_at": "2026-12-03T11:00:00Z", "title": "Resolves #15", "body": "Also fixes https://github.com/kajimi16/taskdock/issues/18"},
+            {"number": 44, "merged_at": "2026-12-03T11:00:00Z", "title": "Resolves #15", "body": "Also fixes https://github.com/hitszosa/taskdock/issues/18"},
         ]
         closures = extract_merged_pr_closures(prs, repo)
         self.assertEqual(closures, {15: [42, 44], 18: [44]})

@@ -5,7 +5,7 @@
 ## Quick Start (1-Line HTML Embed)
 
 ```html
-<script type="module" src="https://kajimi16.github.io/taskdock/embed/taskdock-board.js"></script>
+<script type="module" src="https://hitszosa.github.io/taskdock/embed/taskdock-board.js"></script>
 
 <taskdock-board
   src="https://raw.githubusercontent.com/<owner>/<repo>/taskdock-data/data/community-data.json"
@@ -18,7 +18,7 @@
 Prefer a classic `<script>` tag instead of ESM? Use the IIFE bundle:
 
 ```html
-<script defer src="https://kajimi16.github.io/taskdock/embed/taskdock-board.iife.js"></script>
+<script defer src="https://hitszosa.github.io/taskdock/embed/taskdock-board.iife.js"></script>
 ```
 
 > **CORS Note**: `GitHub Pages`, `raw.githubusercontent.com`, and `jsDelivr` send `Access-Control-Allow-Origin: *` and work directly with `<taskdock-board src="...">`. GitHub Actions **Artifact** download URLs require authentication and cannot be fetched anonymously by browsers—use `output: branch` (`taskdock-data`) in `reusable-snapshot.yml`, or copy the artifact into your site's `public/data/community-data.json` during your site build.
@@ -37,7 +37,7 @@ onMounted(() => {
   if (!customElements.get('taskdock-board')) {
     const s = document.createElement('script')
     s.type = 'module'
-    s.src = 'https://kajimi16.github.io/taskdock/embed/taskdock-board.js'
+    s.src = 'https://hitszosa.github.io/taskdock/embed/taskdock-board.js'
     document.head.appendChild(s)
   }
 })
@@ -55,7 +55,7 @@ onMounted(() => {
 VitePress toggles `<html class="dark">` automatically—`<taskdock-board theme="auto">` observes `document.documentElement` class & `data-theme` mutations and syncs instantly!
 
 ### Docusaurus
-Add the script in `docusaurus.config.js` (`scripts: [{ src: 'https://kajimi16.github.io/taskdock/embed/taskdock-board.js', type: 'module' }]`) and render `<taskdock-board src="..." theme="auto" />` in MDX. Docusaurus toggles `<html data-theme="dark">`, which `<taskdock-board theme="auto">` also syncs automatically.
+Add the script in `docusaurus.config.js` (`scripts: [{ src: 'https://hitszosa.github.io/taskdock/embed/taskdock-board.js', type: 'module' }]`) and render `<taskdock-board src="..." theme="auto" />` in MDX. Docusaurus toggles `<html data-theme="dark">`, which `<taskdock-board theme="auto">` also syncs automatically.
 
 ### Astro / Hugo / Plain Static HTML
 Drop the `<script type="module" ...>` and `<taskdock-board ...>` tags directly into your template or Markdown page.

@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: taskdock.yml
+      taskdock_repo:
+        description: TaskDock core repository slug to check out
+        required: false
+        type: string
+        default: hitszosa/taskdock
       taskdock_ref:
         description: TaskDock release tag or branch to execute
         required: false
@@ -28,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: kajimi16/taskdock
+          repository: ${{ inputs.taskdock_repo }}
           ref: ${{ inputs.taskdock_ref }}
           path: taskdock-core
           persist-credentials: false

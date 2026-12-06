@@ -4,13 +4,13 @@
 
 ### AI-Native Open-Source Community Workbench — Zero Servers, Zero LLM Cost
 
-[![TaskDock CI](https://img.shields.io/github/actions/workflow/status/kajimi16/taskdock/ci.yml?branch=main&label=CI&style=flat-square)](https://github.com/kajimi16/taskdock/actions/workflows/ci.yml)
-[![Latest Tag](https://img.shields.io/github/v/tag/kajimi16/taskdock?label=version&color=2563EB&style=flat-square)](https://github.com/kajimi16/taskdock/tags)
+[![TaskDock CI](https://img.shields.io/github/actions/workflow/status/hitszosa/taskdock/ci.yml?branch=main&label=CI&style=flat-square)](https://github.com/hitszosa/taskdock/actions/workflows/ci.yml)
+[![Latest Tag](https://img.shields.io/github/v/tag/hitszosa/taskdock?label=version&color=2563EB&style=flat-square)](https://github.com/hitszosa/taskdock/tags)
 [![Zero Cost](https://img.shields.io/badge/Server_%26_LLM_Cost-%240-10B981?style=flat-square)](#why-taskdock)
 [![Embed Size](https://img.shields.io/badge/%3Ctaskdock--board%3E-10.4_KB_gzip-7C3AED?style=flat-square)](./docs/embed-board.md)
-[![License: MIT](https://img.shields.io/github/license/kajimi16/taskdock?style=flat-square)](./LICENSE)
+[![License: MIT](https://img.shields.io/github/license/hitszosa/taskdock?style=flat-square)](./LICENSE)
 
-[中文文档](./README.zh-CN.md) · [Live Portal](https://kajimi16.github.io/taskdock/) · [`<taskdock-board>` Embed](./docs/embed-board.md) · [Data Contract](./docs/data-contract.md) · [CLI Reference](./docs/cli-reference.md) · [Bug Triage](./docs/bug-triage.md)
+[中文文档](./README.zh-CN.md) · [Live Portal](https://hitszosa.github.io/taskdock/) · [`<taskdock-board>` Embed](./docs/embed-board.md) · [Data Contract](./docs/data-contract.md) · [CLI Reference](./docs/cli-reference.md) · [Bug Triage](./docs/bug-triage.md)
 
 </div>
 
@@ -83,14 +83,14 @@ TaskDock strictly separates **untrusted code scanning** from **privileged PR gov
 
 ### Option A: Full Mode (Governance + Built-in Portal)
 ```sh
-npx github:kajimi16/taskdock init --with-pr-guard --with-task-lint --github --seed-starter
+npx github:hitszosa/taskdock init --with-pr-guard --with-task-lint --github --seed-starter
 ```
 
 <details>
 <summary>Using zero-dependency Python 3 instead of Node.js</summary>
 
 ```sh
-curl -sSL https://raw.githubusercontent.com/kajimi16/taskdock/v0.3/scripts/init_taskdock.py -o init_taskdock.py
+curl -sSL https://raw.githubusercontent.com/hitszosa/taskdock/v0.3/scripts/init_taskdock.py -o init_taskdock.py
 python3 init_taskdock.py --with-pr-guard --with-task-lint --github --seed-starter
 ```
 
@@ -98,12 +98,12 @@ python3 init_taskdock.py --with-pr-guard --with-task-lint --github --seed-starte
 
 ### Option B: Headless Mode + One-Line `<taskdock-board>` Embed
 ```sh
-npx github:kajimi16/taskdock init --headless --snapshot-output branch --with-pr-guard --with-task-lint --github
+npx github:hitszosa/taskdock init --headless --snapshot-output branch --with-pr-guard --with-task-lint --github
 ```
 
 Drop into any HTML, VitePress, Docusaurus, Astro, or Hugo page ([full embed & theming guide](./docs/embed-board.md)):
 ```html
-<script type="module" src="https://kajimi16.github.io/taskdock/embed/taskdock-board.js"></script>
+<script type="module" src="https://hitszosa.github.io/taskdock/embed/taskdock-board.js"></script>
 <taskdock-board
   src="https://raw.githubusercontent.com/<owner>/<repo>/taskdock-data/data/community-data.json"
   locale="auto"
@@ -116,15 +116,15 @@ Drop into any HTML, VitePress, Docusaurus, Astro, or Hugo page ([full embed & th
 
 ### Verify Health with `taskdock doctor`
 ```sh
-npx github:kajimi16/taskdock doctor
+npx github:hitszosa/taskdock doctor
 ```
 `doctor` works for both greenfield repos and existing repos with custom workflow filenames (`reusable-*.yml` reference detection) or custom `agent.issueTemplate`.
 
 ### Everyday Contributor CLI
 ```sh
-npx github:kajimi16/taskdock list --status available --good-first
-npx github:kajimi16/taskdock prompt 12 --locale en --mode cli
-npx github:kajimi16/taskdock claim 12
+npx github:hitszosa/taskdock list --status available --good-first
+npx github:hitszosa/taskdock prompt 12 --locale en --mode cli
+npx github:hitszosa/taskdock claim 12
 ```
 
 ---

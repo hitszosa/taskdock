@@ -4,7 +4,7 @@ The TaskDock CLI (`cli/bin/taskdock.mjs`) requires **Node.js >= 18** and has **z
 
 ```sh
 # Run directly via npx from GitHub
-npx github:kajimi16/taskdock <command> [options]
+npx github:hitszosa/taskdock <command> [options]
 
 # Or locally inside a TaskDock checkout
 node cli/bin/taskdock.mjs <command> [options]
@@ -70,16 +70,16 @@ taskdock init [options]
 ### Examples
 ```sh
 # 60-second full bootstrap: local files + Anti-Slop guardrails + GitHub labels & Pages + starter task
-npx github:kajimi16/taskdock init --with-pr-guard --with-task-lint --github --seed-starter
+npx github:hitszosa/taskdock init --with-pr-guard --with-task-lint --github --seed-starter
 
 # Headless mode with CORS-ready data branch + <taskdock-board> embed snippet
-npx github:kajimi16/taskdock init --headless --snapshot-output branch --with-pr-guard --with-task-lint --github
+npx github:hitszosa/taskdock init --headless --snapshot-output branch --with-pr-guard --with-task-lint --github
 
 # After editing custom tracks in taskdock.yml, sync the Issue Form dropdown + GitHub labels
-npx github:kajimi16/taskdock init --sync-templates --github --yes
+npx github:hitszosa/taskdock init --sync-templates --github --yes
 
 # Side-effect free preview (writes zero local files and runs zero remote gh calls)
-npx github:kajimi16/taskdock init --repo owner/repo --github --seed-starter --dry-run --yes
+npx github:hitszosa/taskdock init --repo owner/repo --github --seed-starter --dry-run --yes
 
 # Python 3 zero-dependency fallback (same flags supported)
 python3 scripts/init_taskdock.py --with-pr-guard --with-task-lint --github --dry-run --yes
@@ -244,8 +244,8 @@ cd portal && npm run build
 ### Examples
 ```sh
 # Validate and preview all tasks before creating anything on GitHub
-npx github:kajimi16/taskdock seed --file tasks.json --dry-run
+npx github:hitszosa/taskdock seed --file tasks.json --dry-run
 
 # Create tasks idempotently with a 2-second interval between issues
-npx github:kajimi16/taskdock seed --file tasks.md --delay 2000
+npx github:hitszosa/taskdock seed --file tasks.md --delay 2000
 ```

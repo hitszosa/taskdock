@@ -9,11 +9,11 @@ project:
   accentColor: "#2563EB"
   basePath: /taskdock/
   repos:
-    - kajimi16/taskdock
+    - hitszosa/taskdock
   links:
-    docs: https://github.com/kajimi16/taskdock#readme
-    discussions: https://github.com/kajimi16/taskdock/discussions
-    releases: https://github.com/kajimi16/taskdock/releases
+    docs: https://github.com/hitszosa/taskdock#readme
+    discussions: https://github.com/hitszosa/taskdock/discussions
+    releases: https://github.com/hitszosa/taskdock/releases
 
 governance:
   claimCommands:

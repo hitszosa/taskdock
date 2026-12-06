@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * TaskDock zero-dependency CLI (`npx github:kajimi16/taskdock <command>`).
+ * TaskDock zero-dependency CLI (`npx github:hitszosa/taskdock <command>`).
  */
 
 import fs from 'node:fs'
@@ -17,7 +17,7 @@ const VALID_MODES = new Set(['full', 'headless'])
 const VALID_SNAPSHOT_OUTPUTS = new Set(['artifact', 'branch', 'both'])
 
 function printHelp() {
-  console.log(`TaskDock CLI v0.3.1
+  console.log(`TaskDock CLI v0.3.3
 
 Usage:
   taskdock init [options]
@@ -1416,7 +1416,7 @@ function buildStarterIssue(repo, locale, canonicalLabels) {
 
 ### Verify Command
 \`\`\`sh
-npx github:kajimi16/taskdock doctor --skip-remote
+npx github:hitszosa/taskdock doctor --skip-remote
 \`\`\`
 `,
     }
@@ -1439,7 +1439,7 @@ Customize \`taskdock.yml\` (\`project.tagline\`, \`tracks\`, and \`roadmap\`) an
 
 ### Verify Command
 \`\`\`sh
-npx github:kajimi16/taskdock doctor --skip-remote
+npx github:hitszosa/taskdock doctor --skip-remote
 \`\`\`
 `,
   }
@@ -2449,7 +2449,7 @@ permissions:
 
 jobs:
   claim:
-    uses: kajimi16/taskdock/.github/workflows/reusable-claim.yml@${ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-claim.yml@${ref}
     secrets: inherit
 `
 
@@ -2467,7 +2467,7 @@ permissions:
 
 jobs:
   stale:
-    uses: kajimi16/taskdock/.github/workflows/reusable-stale-claims.yml@${ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-stale-claims.yml@${ref}
     secrets: inherit
 `
 
@@ -2487,7 +2487,7 @@ permissions:
 
 jobs:
   reconcile:
-    uses: kajimi16/taskdock/.github/workflows/reusable-reconcile.yml@${ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-reconcile.yml@${ref}
     with:
       taskdock_ref: ${ref}
     secrets: inherit
@@ -2505,7 +2505,7 @@ permissions:
 
 jobs:
   hygiene:
-    uses: kajimi16/taskdock/.github/workflows/reusable-pr-hygiene.yml@${ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-pr-hygiene.yml@${ref}
     with:
       taskdock_ref: ${ref}
     secrets: inherit
@@ -2533,7 +2533,7 @@ permissions:
 
 jobs:
   portal:
-    uses: kajimi16/taskdock/.github/workflows/reusable-portal-publish.yml@${ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-portal-publish.yml@${ref}
     with:
       taskdock_ref: ${ref}
       deploy: \${{ github.event_name != 'pull_request' }}
@@ -2554,7 +2554,7 @@ permissions:
 
 jobs:
   bug-triage:
-    uses: kajimi16/taskdock/.github/workflows/reusable-bug-triage.yml@${ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-bug-triage.yml@${ref}
     with:
       config_path: taskdock.yml
 `
@@ -2666,7 +2666,7 @@ concurrency:
 
 jobs:
   snapshot:
-    uses: kajimi16/taskdock/.github/workflows/reusable-snapshot.yml@${ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-snapshot.yml@${ref}
     with:
       taskdock_ref: ${ref}
       output: ${snapshotOutput}
@@ -2688,7 +2688,7 @@ permissions:
 
 jobs:
   guard:
-    uses: kajimi16/taskdock/.github/workflows/reusable-pr-guard.yml@${ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-pr-guard.yml@${ref}
     with:
       config_path: taskdock.yml
       taskdock_ref: ${ref}
@@ -2707,7 +2707,7 @@ permissions:
 
 jobs:
   lint:
-    uses: kajimi16/taskdock/.github/workflows/reusable-task-lint.yml@${ref}
+    uses: hitszosa/taskdock/.github/workflows/reusable-task-lint.yml@${ref}
     with:
       config_path: taskdock.yml
       taskdock_ref: ${ref}
@@ -2869,7 +2869,7 @@ async function runInit(opts) {
     if (snapshotOutput === 'branch' || snapshotOutput === 'both') {
       const rawUrl = buildRawBranchDataUrl(repo, 'taskdock-data', 'data/community-data.json')
       console.log('\nEmbed <taskdock-board> into any HTML / VitePress / Docusaurus / Astro page:')
-      console.log('  <script type="module" src="https://kajimi16.github.io/taskdock/embed/taskdock-board.js"></script>')
+      console.log('  <script type="module" src="https://hitszosa.github.io/taskdock/embed/taskdock-board.js"></script>')
       console.log(`  <taskdock-board src="${rawUrl}" locale="auto" theme="auto"></taskdock-board>`)
     }
   } else if (githubResult?.applied) {
