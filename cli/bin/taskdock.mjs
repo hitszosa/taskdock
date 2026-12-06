@@ -8,8 +8,32 @@ import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import readline from 'node:readline/promises'
 import process from 'node:process'
+import { fileURLToPath } from 'node:url'
 
 const DEFAULT_REF = 'v0.3'
+const FALLBACK_VERSION = '0.3.3'
+
+function readCliVersion() {
+  try {
+    const binDir = path.dirname(fileURLToPath(import.meta.url))
+    for (const candidate of [
+      path.resolve(binDir, '..', 'package.json'),
+      path.resolve(binDir, '..', '..', 'package.json'),
+    ]) {
+      if (fs.existsSync(candidate)) {
+        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'))
+        if (typeof parsed?.version === 'string' && parsed.version.trim()) {
+          return parsed.version.trim()
+        }
+      }
+    }
+  } catch {
+    // fallback cleanly
+  }
+  return FALLBACK_VERSION
+}
+
+const CLI_VERSION = readCliVersion()
 const VALID_STATUSES = new Set(['available', 'claimed', 'blocked', 'done', 'all'])
 const VALID_LOCALES = new Set(['zh-CN', 'en'])
 const VALID_PROMPT_MODES = new Set(['pure', 'cli'])
@@ -17,7 +41,7 @@ const VALID_MODES = new Set(['full', 'headless'])
 const VALID_SNAPSHOT_OUTPUTS = new Set(['artifact', 'branch', 'both'])
 
 function printHelp() {
-  console.log(`TaskDock CLI v0.3.3
+  console.log(`TaskDock CLI v${CLI_VERSION}
 
 Usage:
   taskdock init [options]
@@ -92,6 +116,7 @@ Seed Options:
   --dir <path>          Repository directory for auto-resolving taskdock.yml/git (default: .)
 
 General Options:
+  -v, --version         Show the TaskDock CLI version
   -h, --help            Show this help message
 `)
 }
@@ -145,6 +170,7 @@ function parseArgs(argv) {
     goodFirst: false,
     json: false,
     dryRun: false,
+    version: false,
     help: false,
   }
 
@@ -158,6 +184,8 @@ function parseArgs(argv) {
     const token = args[i]
     if (token === '-h' || token === '--help') {
       opts.help = true
+    } else if (token === '-v' || token === '--version') {
+      opts.version = true
     } else if (token === '-y' || token === '--yes') {
       opts.yes = true
     } else if (token === '-f' || token === '--force') {
@@ -2883,6 +2911,10 @@ async function runInit(opts) {
 
 async function main() {
   const opts = parseArgs(process.argv)
+  if (opts.version) {
+    console.log(CLI_VERSION)
+    return
+  }
   if (opts.help || !opts.command) {
     printHelp()
     return

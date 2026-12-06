@@ -1076,8 +1076,22 @@ async function runTests() {
     assert.notEqual(badSeedRes.status, 0)
     assert.match(badSeedRes.stderr, /missing non-empty "verifyCmd"/)
 
+    // 15. General `-v` / `--version` flag & `--help` output
+    const expectedVersion = JSON.parse(fs.readFileSync(path.join(rootDir, 'cli', 'package.json'), 'utf8')).version
+    const shortVerRes = runCliRaw(['-v'])
+    assert.equal(shortVerRes.status, 0, `-v should exit 0, stderr: ${shortVerRes.stderr}`)
+    assert.equal(shortVerRes.stdout.trim(), expectedVersion)
+
+    const longVerRes = runCliRaw(['--version'])
+    assert.equal(longVerRes.status, 0, `--version should exit 0, stderr: ${longVerRes.stderr}`)
+    assert.equal(longVerRes.stdout.trim(), expectedVersion)
+
+    const helpRes = runCliRaw(['--help'])
+    assert.equal(helpRes.status, 0)
+    assert.match(helpRes.stdout, /-v,\s+--version/)
+
     console.log(
-      'cli_test: OK (init[full/headless/dry-run/sync-templates/bug-triage/pr-guard/task-lint/github/seed] + doctor[legacy] + python fallback + list + prompt[multiline] + claim + seed)',
+      'cli_test: OK (init[full/headless/dry-run/sync-templates/bug-triage/pr-guard/task-lint/github/seed] + doctor[legacy] + python fallback + list + prompt[multiline] + claim + seed + version)',
     )
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true })
