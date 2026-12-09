@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1089,9 +1090,262 @@ async function runTests() {
     const helpRes = runCliRaw(['--help'])
     assert.equal(helpRes.status, 0)
     assert.match(helpRes.stdout, /-v,\s+--version/)
+    assert.match(helpRes.stdout, /\bsync\b/)
+    assert.match(helpRes.stdout, /--minimal/)
+
+    // 16. Guild-board onboarding feedback regressions (P0 #1-#3, P1 #4-#6, P2 #8)
+    // 16a. Auto-detect package.json description & verifyCmd + zh-CN claim order + headless publicUrl + push trigger + split Issue Form (no duplicate ### Goal)
+    const autoDetectDir = path.join(tmpBase, 'auto-detect-headless')
+    fs.mkdirSync(autoDetectDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(autoDetectDir, 'package.json'),
+      JSON.stringify(
+        {
+          name: 'guild-board',
+          description: 'HITSZ OSA open-source project board',
+          scripts: {
+            test: 'node test.mjs',
+            build: 'vite build',
+          },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    runCli([
+      'init',
+      '--repo',
+      'acme/guild-demo',
+      '--name',
+      'GuildDemo',
+      '--locale',
+      'zh-CN',
+      '--headless',
+      '--snapshot-output',
+      'branch',
+      '--dir',
+      autoDetectDir,
+      '--yes',
+    ])
+    const autoYml = fs.readFileSync(path.join(autoDetectDir, 'taskdock.yml'), 'utf8')
+    assert.match(autoYml, /HITSZ OSA open-source project board/)
+    assert.ok(!autoYml.includes('AI 时代开源社区协作工作台'), 'Should not hardcode TaskDock tagline')
+    assert.match(
+      autoYml,
+      /publicUrl:\s*"https:\/\/raw\.githubusercontent\.com\/acme\/guild-demo\/taskdock-data\/data\/community-data\.json"/,
+    )
+    assert.match(autoYml, /claimCommands:\s*\r?\n\s+-\s+\/认领\s*\r?\n\s+-\s+\/claim/)
+    assert.match(autoYml, /defaultVerifyCmd:\s*"npm test && npm run build"/)
+
+    const autoSnapWf = fs.readFileSync(
+      path.join(autoDetectDir, '.github', 'workflows', 'taskdock-snapshot.yml'),
+      'utf8',
+    )
+    assert.match(autoSnapWf, /push:\s*\r?\n\s+branches:\s*\[\s*main\s*\]\s*\r?\n\s+paths:[\s\S]*taskdock\.yml/)
+
+    const autoTpl = fs.readFileSync(
+      path.join(autoDetectDir, '.github', 'ISSUE_TEMPLATE', 'taskdock-task.yml'),
+      'utf8',
+    )
+    assert.ok(!autoTpl.includes('### Goal'), 'Split Issue Form must not duplicate ### Goal inside value')
+    assert.match(autoTpl, /id:\s*goal/)
+    assert.match(autoTpl, /id:\s*entries/)
+    assert.match(autoTpl, /id:\s*checklist/)
+    assert.match(autoTpl, /id:\s*verify/)
+    assert.match(autoTpl, /npm test && npm run build/)
+
+    // P0 #1: Re-running `init --sync-templates` on a headless repo WITHOUT `--headless` MUST inherit mode: headless and NOT create taskdock-portal.yml
+    const customGuildYml = autoYml
+      .replace(/defaultVerifyCmd:\s*"[^"]*"/, 'defaultVerifyCmd: "npm run test:sync && npm run build"')
+      .replace(
+        /tracks:[\s\S]*?roadmap:/,
+        [
+          'tracks:',
+          '  - key: frontend',
+          '    label: Frontend',
+          '    labels:',
+          '      - "track: frontend"',
+          '  - key: sync',
+          '    label: Sync',
+          '    labels:',
+          '      - "track: sync"',
+          '',
+          'roadmap:',
+        ].join('\n'),
+      )
+    fs.writeFileSync(path.join(autoDetectDir, 'taskdock.yml'), customGuildYml, 'utf8')
+    const headlessResyncOut = runCli([
+      'init',
+      '--sync-templates',
+      '--github',
+      '--dry-run',
+      '--dir',
+      autoDetectDir,
+      '--yes',
+    ])
+    assert.ok(
+      !headlessResyncOut.includes('taskdock-portal.yml'),
+      `Headless init --sync-templates must NOT propose taskdock-portal.yml:\n${headlessResyncOut}`,
+    )
+    assert.match(headlessResyncOut, /GitHub Pages setup skipped \(mode: headless/)
+
+    runCli(['init', '--sync-templates', '--dir', autoDetectDir, '--yes'])
+    assert.ok(
+      !fs.existsSync(path.join(autoDetectDir, '.github', 'workflows', 'taskdock-portal.yml')),
+      'Headless init --sync-templates must NOT create taskdock-portal.yml on disk',
+    )
+    const resyncedTpl = fs.readFileSync(
+      path.join(autoDetectDir, '.github', 'ISSUE_TEMPLATE', 'taskdock-task.yml'),
+      'utf8',
+    )
+    assert.match(resyncedTpl, /"track: frontend"/)
+    assert.match(resyncedTpl, /"track: sync"/)
+    assert.match(resyncedTpl, /npm run test:sync && npm run build/)
+
+    // Dedicated `taskdock sync` subcommand (Node & Python parity) + dry-run + obsolete track:* hint via mock gh
+    const syncDryOut = runCli(['sync', '--dir', autoDetectDir, '--github', '--dry-run'])
+    assert.match(syncDryOut, /\[dry-run\] would update \.github\/ISSUE_TEMPLATE\/taskdock-task\.yml/)
+    assert.match(syncDryOut, /GitHub Pages setup skipped/)
+
+    const mockBinDir = path.join(tmpBase, 'mock-bin')
+    fs.mkdirSync(mockBinDir, { recursive: true })
+    const mockSnapJson = JSON.stringify(fixture)
+    const mockSnapFile = path.join(tmpBase, 'mock-gh-snap.json')
+    fs.writeFileSync(mockSnapFile, mockSnapJson, 'utf8')
+    const mockGhScriptPath = path.join(mockBinDir, 'mock-gh.mjs')
+    fs.writeFileSync(
+      mockGhScriptPath,
+      [
+        "import fs from 'node:fs'",
+        'const args = process.argv.slice(2)',
+        "if (args[0] === '--version') { console.log('gh version 2.60.0'); process.exit(0) }",
+        "if (args[0] === 'auth' && args[1] === 'status') { console.log('Logged in'); process.exit(0) }",
+        "if (args[0] === 'label' && args[1] === 'create') { process.exit(0) }",
+        "if (args[0] === 'label' && args[1] === 'list') {",
+        `  console.log(JSON.stringify([{ name: 'status: available' }, { name: 'status: claimed' }, { name: 'status: blocked' }, { name: 'track: core' }, { name: 'track: frontend' }, { name: 'track: sync' }]))`,
+        '  process.exit(0)',
+        '}',
+        "if (args[0] === 'api' && String(args[1] || '').includes('/contents/')) {",
+        `  process.stdout.write(fs.readFileSync(${JSON.stringify(mockSnapFile)}, 'utf8'))`,
+        '  process.exit(0)',
+        '}',
+        'process.exit(0)',
+      ].join('\n'),
+      'utf8',
+    )
+    const mockGhPyPath = path.join(mockBinDir, 'mock_gh.py')
+    fs.writeFileSync(
+      mockGhPyPath,
+      [
+        'import json, sys',
+        'from pathlib import Path',
+        'args = sys.argv[1:]',
+        "if args[:1] == ['--version']: print('gh version 2.60.0'); sys.exit(0)",
+        "if args[:2] == ['auth', 'status']: print('Logged in'); sys.exit(0)",
+        "if args[:2] == ['label', 'create']: sys.exit(0)",
+        "if args[:2] == ['label', 'list']:",
+        "    print(json.dumps([{'name': n} for n in ['status: available', 'status: claimed', 'status: blocked', 'track: core', 'track: frontend', 'track: sync']]))",
+        '    sys.exit(0)',
+        "if args[:1] == ['api'] and len(args) > 1 and '/contents/' in args[1]:",
+        `    sys.stdout.write(Path(${JSON.stringify(mockSnapFile)}).read_text(encoding='utf-8'))`,
+        '    sys.exit(0)',
+        'sys.exit(0)',
+      ].join('\n'),
+      'utf8',
+    )
+    const mockNodeEnv = {
+      ...process.env,
+      PATH: '',
+      Path: '',
+      TASKDOCK_GH_BIN: mockGhScriptPath,
+    }
+    const mockPyEnv = {
+      ...process.env,
+      PATH: '',
+      Path: '',
+      TASKDOCK_GH_BIN: mockGhPyPath,
+    }
+
+    // P2 #8: Obsolete `track: core` label hint on `taskdock sync --github`
+    const syncGhOut = runCli(['sync', '--dir', autoDetectDir, '--github'], { env: mockNodeEnv })
+    assert.match(syncGhOut, /\[sync\]\s+\.github\/ISSUE_TEMPLATE\/taskdock-task\.yml/)
+    assert.match(syncGhOut, /\[hint\]\s+Found obsolete track label\(s\).*"track: core"/)
+    assert.match(syncGhOut, /gh label delete "track: core" --repo acme\/guild-demo --yes/)
+
+    // P0 #3: `taskdock doctor` falls back cleanly to `gh api` when direct fetch fails (e.g. Windows proxy)
+    const resetServer = net.createServer((socket) => socket.destroy())
+    await new Promise((resolve) => resetServer.listen(0, '127.0.0.1', resolve))
+    try {
+      const resetPort = resetServer.address().port
+      const unreachableUrl = `http://127.0.0.1:${resetPort}/unreachable.json`
+      const { stdout: doctorFallbackOut } = await execFileAsync(
+        process.execPath,
+        [cliBin, 'doctor', '--dir', autoDetectDir, '--source', unreachableUrl, '--json'],
+        { encoding: 'utf8', env: { ...mockNodeEnv, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' } },
+      )
+      const doctorFallbackJson = JSON.parse(doctorFallbackOut)
+      assert.equal(doctorFallbackJson.ok, true)
+      const snapFallbackCheck = doctorFallbackJson.checks.find((c) => c.id === 'remote.snapshot')
+      assert.equal(snapFallbackCheck?.status, 'PASS')
+      assert.match(snapFallbackCheck?.message || '', /via gh api fallback/)
+
+      // Python parity for headless mode inheritance, `sync`, and `doctor` gh fallback
+      fs.writeFileSync(path.join(autoDetectDir, '.github', 'ISSUE_TEMPLATE', 'taskdock-task.yml'), 'stale\n', 'utf8')
+      const pySyncOut = execFileSync(pythonExe, ['-B', pyInit, 'sync', '--dir', autoDetectDir, '--github'], {
+        encoding: 'utf8',
+        env: mockPyEnv,
+      })
+      assert.match(pySyncOut, /\[sync\]\s+\.github\/ISSUE_TEMPLATE\/taskdock-task\.yml/)
+      assert.match(pySyncOut, /Found obsolete track label\(s\).*"track: core"/)
+      assert.ok(!fs.existsSync(path.join(autoDetectDir, '.github', 'workflows', 'taskdock-portal.yml')))
+
+      const { stdout: pyFallbackOut } = await execFileAsync(
+        pythonExe,
+        ['-B', pyInit, 'doctor', '--dir', autoDetectDir, '--source', unreachableUrl, '--json'],
+        { encoding: 'utf8', env: { ...mockPyEnv, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' } },
+      )
+      const pyFallbackDoc = JSON.parse(pyFallbackOut)
+      assert.equal(pyFallbackDoc.ok, true)
+      assert.equal(pyFallbackDoc.checks.find((c) => c.id === 'remote.snapshot')?.status, 'PASS')
+      assert.match(pyFallbackDoc.checks.find((c) => c.id === 'remote.snapshot')?.message || '', /via gh api fallback/)
+    } finally {
+      await new Promise((resolve) => resetServer.close(resolve))
+    }
+
+    // P1 #6: `--minimal` scaffolds only 2 core workflows and passes `taskdock doctor --skip-remote` (Node & Python)
+    const minNodeDir = path.join(tmpBase, 'minimal-node')
+    runCli(['init', '--repo', 'acme/min-app', '--headless', '--minimal', '--dir', minNodeDir, '--yes'])
+    assert.ok(fs.existsSync(path.join(minNodeDir, '.github', 'workflows', 'taskdock-claim.yml')))
+    assert.ok(fs.existsSync(path.join(minNodeDir, '.github', 'workflows', 'taskdock-snapshot.yml')))
+    assert.ok(!fs.existsSync(path.join(minNodeDir, '.github', 'workflows', 'taskdock-stale.yml')))
+    assert.ok(!fs.existsSync(path.join(minNodeDir, '.github', 'workflows', 'taskdock-reconcile.yml')))
+    assert.ok(!fs.existsSync(path.join(minNodeDir, '.github', 'workflows', 'taskdock-pr-hygiene.yml')))
+    const minNodeDoc = JSON.parse(runCli(['doctor', '--dir', minNodeDir, '--skip-remote', '--json']))
+    assert.equal(minNodeDoc.ok, true)
+    assert.equal(minNodeDoc.summary.fail, 0)
+    assert.equal(minNodeDoc.checks.find((c) => c.id === 'workflows.required')?.status, 'WARN')
+
+    const minPyDir = path.join(tmpBase, 'minimal-py')
+    execFileSync(
+      pythonExe,
+      ['-B', pyInit, '--repo', 'acme/min-py', '--headless', '--minimal', '--dir', minPyDir, '--yes'],
+      { encoding: 'utf8' },
+    )
+    assert.ok(fs.existsSync(path.join(minPyDir, '.github', 'workflows', 'taskdock-claim.yml')))
+    assert.ok(fs.existsSync(path.join(minPyDir, '.github', 'workflows', 'taskdock-snapshot.yml')))
+    assert.ok(!fs.existsSync(path.join(minPyDir, '.github', 'workflows', 'taskdock-stale.yml')))
+    const minPyDoc = JSON.parse(
+      execFileSync(pythonExe, ['-B', pyInit, 'doctor', '--dir', minPyDir, '--skip-remote', '--json'], {
+        encoding: 'utf8',
+      }),
+    )
+    assert.equal(minPyDoc.ok, true)
+    assert.equal(minPyDoc.summary.fail, 0)
+    assert.equal(minPyDoc.checks.find((c) => c.id === 'workflows.required')?.status, 'WARN')
 
     console.log(
-      'cli_test: OK (init[full/headless/dry-run/sync-templates/bug-triage/pr-guard/task-lint/github/seed] + doctor[legacy] + python fallback + list + prompt[multiline] + claim + seed + version)',
+      'cli_test: OK (init[full/headless/minimal/dry-run/sync-templates/auto-detect] + sync + doctor[legacy/gh-fallback] + python fallback + list + prompt + claim + seed + version)',
     )
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true })

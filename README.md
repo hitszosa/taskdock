@@ -112,7 +112,9 @@ Drop into any HTML, VitePress, Docusaurus, Astro, or Hugo page ([full embed & th
 ```
 
 > [!NOTE]
-> Add `--with-bug-triage` to enable automatic bug-to-task promotion, or `--dry-run` to preview `gh` commands before running them.
+> - Want a minimal footprint on an existing repo? Pass `--minimal` to scaffold only the **2 core workflows** (`claim` + `snapshot`/`portal`), and add governance workflows later.
+> - After editing `tracks` or `agent.defaultVerifyCmd` in `taskdock.yml`, run `npx github:hitszosa/taskdock sync --github` to safely refresh the Issue Form template and GitHub labels (never touches workflows or Pages, and hints about obsolete `track:*` labels).
+> - Add `--with-bug-triage` for automatic bug-to-task promotion, or `--dry-run` for a completely side-effect-free preview.
 
 ### Verify Health with `taskdock doctor`
 ```sh

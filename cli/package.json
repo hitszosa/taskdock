@@ -1,6 +1,6 @@
 {
   "name": "taskdock",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Zero-dependency CLI to initialize TaskDock AI-native community workbench in any GitHub repository.",
   "license": "MIT",
   "type": "module",

@@ -110,25 +110,25 @@ jobs:
           fi
           echo "branch=${INPUT_BRANCH}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           path: caller
           persist-credentials: false
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           repository: ${{ inputs.taskdock_repo }}
           ref: ${{ inputs.taskdock_ref }}
           path: taskdock-core
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
       - name: Restore GitHub API ETag cache
         if: ${{ inputs.cache_etag }}
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .taskdock-etag-cache
           key: taskdock-etag-${{ github.repository }}-${{ hashFiles('caller/taskdock.yml') }}-${{ github.run_id }}
@@ -186,7 +186,7 @@ jobs:
 
       - name: Upload snapshot artifact
         if: ${{ inputs.output == 'artifact' || inputs.output == 'both' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ inputs.artifact_name }}
           path: _artifact_out/${{ inputs.output_path }}

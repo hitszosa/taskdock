@@ -13,6 +13,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from engine.config import load_config
+from engine.generate import match_track_from_text, parse_track_section
 from engine.github_client import DEFAULT_MAX_PAGES, GitHubAPIError, GitHubClient, resolve_token
 
 _CLOSING_REF_RE = re.compile(
@@ -124,6 +125,26 @@ def plan_reconciliation(
         elif assignees and has_avail and has_claimed:
             remove_labels.extend(has_avail)
             reason = "both available and claimed labels present on assigned issue"
+
+        # Auto-sync missing track label from GitHub Issue Form `### Track` dropdown
+        tracks = cfg.get("tracks") or []
+        if tracks:
+            label_set = {lb.lower() for lb in labels}
+            has_track_label = any(
+                str(cand).lower() in label_set
+                for tr in tracks
+                for cand in (tr.get("labels") or [])
+            )
+            if not has_track_label:
+                form_track_val = parse_track_section(issue.get("body") or "")
+                matched_track = match_track_from_text(form_track_val, tracks) if form_track_val else None
+                track_labels = (matched_track or {}).get("labels") or []
+                if track_labels:
+                    primary_track_label = str(track_labels[0]).strip()
+                    if primary_track_label and primary_track_label.lower() not in label_set:
+                        add_labels.append(primary_track_label)
+                        track_reason = f"synced missing track label '{primary_track_label}' from issue form"
+                        reason = f"{reason}; {track_reason}" if reason else track_reason
 
     if not add_labels and not remove_labels and not close_issue:
         return None

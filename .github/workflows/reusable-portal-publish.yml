@@ -36,24 +36,24 @@ jobs:
     if: ${{ !inputs.deploy }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           path: caller
           persist-credentials: false
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           repository: ${{ inputs.taskdock_repo }}
           ref: ${{ inputs.taskdock_ref }}
           path: taskdock-core
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
       - name: Restore GitHub API ETag cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .taskdock-etag-cache
           key: taskdock-etag-${{ github.repository }}-${{ hashFiles('caller/taskdock.yml') }}-${{ github.run_id }}
@@ -75,7 +75,7 @@ jobs:
           BASE_PATH=$(python3 -c "import json; print(json.load(open('taskdock-core/portal/public/data/community-data.json', encoding='utf-8'))['project']['basePath'])")
           echo "base_path=$BASE_PATH" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
@@ -99,24 +99,24 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           path: caller
           persist-credentials: false
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           repository: ${{ inputs.taskdock_repo }}
           ref: ${{ inputs.taskdock_ref }}
           path: taskdock-core
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
       - name: Restore GitHub API ETag cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .taskdock-etag-cache
           key: taskdock-etag-${{ github.repository }}-${{ hashFiles('caller/taskdock.yml') }}-${{ github.run_id }}
@@ -138,7 +138,7 @@ jobs:
           BASE_PATH=$(python3 -c "import json; print(json.load(open('taskdock-core/portal/public/data/community-data.json', encoding='utf-8'))['project']['basePath'])")
           echo "base_path=$BASE_PATH" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
@@ -157,9 +157,9 @@ jobs:
         run: |
           node taskdock-core/board/build.mjs --copy-to taskdock-core/portal/dist/embed
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: taskdock-core/portal/dist
 
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

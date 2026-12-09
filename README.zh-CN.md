@@ -112,7 +112,9 @@ npx github:hitszosa/taskdock init --headless --snapshot-output branch --with-pr-
 ```
 
 > [!NOTE]
-> 可附加 `--with-bug-triage` 开启 Bug 自动转任务，或附加 `--dry-run` 仅预览 `gh` 命令而不改动远端仓库。
+> - 存量仓库希望控制工作流数量？可附加 `--minimal` **极简接入**（仅生成 `claim` + `snapshot`/`portal` 2 个核心工作流），后续按需补充 `stale / reconcile / pr-hygiene / pr-guard / task-lint`。
+> - 调整 `taskdock.yml` 中的 `tracks` 或 `agent.defaultVerifyCmd` 后，运行 `npx github:hitszosa/taskdock sync --github` 即可安全同步 Issue 表单与 GitHub 标签（绝不触碰工作流或 Pages，并自动提示可清理的旧 `track:*` 标签）。
+> - 可附加 `--with-bug-triage` 开启 Bug 自动转任务，或附加 `--dry-run` 仅预览本地与远端计划而不写入任何文件。
 
 ### 提交推送并运行体检
 ```sh

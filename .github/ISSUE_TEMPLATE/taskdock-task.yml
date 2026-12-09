@@ -9,9 +9,9 @@ body:
     attributes:
       label: "Track / 所属赛道"
       options:
-        - engine
-        - portal
-        - cli
+        - "track: engine"
+        - "track: portal"
+        - "track: cli"
     validations:
       required: true
   - type: textarea
@@ -19,9 +19,7 @@ body:
     attributes:
       label: "Goal / 背景与目标"
       description: "Describe why this task matters and what outcome is expected."
-      value: |
-        ### 背景与目标 / Goal
-        <!-- Explain context and expected behavior -->
+      placeholder: "Describe why this task matters and what outcome is expected."
     validations:
       required: true
   - type: textarea
@@ -30,7 +28,6 @@ body:
       label: "Entry Files / 推荐入口文件"
       description: "List key files or directories contributors and AI agents should read first."
       value: |
-        ### 推荐入口文件 / Entry Files
         - `path/to/file`
     validations:
       required: true
@@ -39,7 +36,6 @@ body:
     attributes:
       label: "Checklist / 验收清单"
       value: |
-        ### 验收标准 / Checklist
         - [ ] Implementation matches task requirements
         - [ ] Unit tests or integration smoke pass locally
         - [ ] Privacy / secret scan (`pii_guard`) passes
@@ -50,7 +46,6 @@ body:
     attributes:
       label: "Verify Command / 本地验证命令"
       value: |
-        ### 本地验证命令 / Verify Command
         ```sh
         python3 -B -m unittest discover -s engine/tests -v
         ```

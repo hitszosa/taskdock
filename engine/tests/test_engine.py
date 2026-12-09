@@ -323,6 +323,78 @@ python3 -B -m unittest discover -s engine/tests -v
 """
         self.assertEqual(missing_sections(complete_zh), [])
 
+    def test_infer_track_parses_issue_form_track_dropdown_and_reconciler_syncs_label(self):
+        form_body = """
+### Track / 所属赛道
+
+track: portal
+
+### Goal
+
+Improve dark mode contrast on task cards.
+
+### Entry Files
+
+- `docs/design.md`
+
+### Checklist
+
+- [ ] Verify contrast ratio
+
+### Verify Command
+
+```sh
+npm run build
+```
+"""
+        issue_without_track_label = {
+            "number": 41,
+            "title": "[Task] Dark mode polish",
+            "state": "open",
+            "labels": [{"name": "status: available"}],
+            "assignees": [],
+            "body": form_body,
+        }
+        task = issue_to_task(issue_without_track_label, "hitszosa/taskdock", self.cfg)
+        self.assertIsNotNone(task)
+        assert task is not None
+        self.assertEqual(task["track"], "portal")
+        self.assertEqual(task["verifyCmd"], "npm run build")
+
+        # Explicit GitHub track label still takes precedence over Issue Form dropdown
+        issue_with_override_label = dict(
+            issue_without_track_label,
+            labels=[{"name": "status: available"}, {"name": "track: cli"}],
+        )
+        task_override = issue_to_task(issue_with_override_label, "hitszosa/taskdock", self.cfg)
+        self.assertIsNotNone(task_override)
+        assert task_override is not None
+        self.assertEqual(task_override["track"], "cli")
+
+        # `_No response_` dropdown value is ignored cleanly
+        no_resp_issue = dict(
+            issue_without_track_label,
+            body="### Track / 所属赛道\n\n_No response_\n\n### Goal\nUpdate cli/bin/taskdock.mjs\n",
+        )
+        task_no_resp = issue_to_task(no_resp_issue, "hitszosa/taskdock", self.cfg)
+        self.assertIsNotNone(task_no_resp)
+        assert task_no_resp is not None
+        self.assertEqual(task_no_resp["track"], "cli")
+
+        # Reconciler automatically proposes adding the missing primary track label from Issue Form
+        plan = plan_reconciliation(issue_without_track_label, self.cfg)
+        self.assertIsNotNone(plan)
+        assert plan is not None
+        self.assertEqual(plan["addLabels"], ["track: portal"])
+        self.assertEqual(plan["removeLabels"], [])
+
+        # Once the track label exists, reconciler is idempotent
+        already_labeled = dict(
+            issue_without_track_label,
+            labels=[{"name": "status: available"}, {"name": "track: portal"}],
+        )
+        self.assertIsNone(plan_reconciliation(already_labeled, self.cfg))
+
 
 class ReconcilerAndPiiTest(unittest.TestCase):
     def setUp(self):

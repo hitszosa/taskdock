@@ -33,14 +33,14 @@ jobs:
       # Never check out the caller repository or PR head commit inside pull_request_target.
       # Only the trusted TaskDock engine repo is checked out; caller taskdock.yml and
       # optional VOUCHED.td are fetched strictly from base.ref via the GitHub REST API.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           repository: ${{ inputs.taskdock_repo }}
           ref: ${{ inputs.taskdock_ref }}
           path: taskdock-core
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 

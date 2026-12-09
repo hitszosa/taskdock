@@ -33,6 +33,7 @@ _GOAL_HEADINGS = ("背景与目标", "任务背景与目标", "背景", "目标"
 _ENTRY_HEADINGS = ("推荐入口", "推荐入口文件", "入口文件", "涉及范围与入口文件", "files", "entry files", "entrypoints", "entries")
 _CHECKLIST_HEADINGS = ("验收标准", "验收清单", "完成定义", "checklist", "acceptance criteria", "definition of done", "dod")
 _VERIFY_HEADINGS = ("验证命令", "本地验证命令", "本地验证方式", "测试命令", "verify", "verification", "test command", "commands")
+_TRACK_HEADINGS = ("所属赛道", "赛道", "track")
 
 _NO_RESPONSE_RE = re.compile(r"^\s*_No response_\s*$", re.IGNORECASE)
 
@@ -127,12 +128,77 @@ def parse_verify_cmd(raw: str) -> str:
     return "\n".join(ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("<!--")).strip()
 
 
+def parse_track_section(body: str) -> str:
+    """Extract selected track value from an Issue Form `### Track / 所属赛道` section."""
+    collected: List[str] = []
+    in_track = False
+    in_code_fence = False
+    for raw in (body or "").splitlines():
+        line = raw.strip()
+        if line.startswith("```"):
+            in_code_fence = not in_code_fence
+            continue
+        if not in_code_fence:
+            heading_match = re.match(r"^#{1,4}\s+(.+?)\s*$", line)
+            if heading_match:
+                title = heading_match.group(1).strip().rstrip("：:").lower()
+                if any(k in title for k in _TRACK_HEADINGS):
+                    in_track = True
+                    continue
+                if in_track:
+                    break
+                continue
+        if in_track:
+            collected.append(raw)
+    cleaned = _strip_no_response(re.sub(r"<!--.*?-->", "", "\n".join(collected), flags=re.S))
+    for line in cleaned.splitlines():
+        candidate = re.sub(r"^[-*•]\s*", "", line.strip())
+        candidate = re.sub(r"^`([^`]+)`$", r"\1", candidate).strip()
+        if candidate:
+            return candidate
+    return ""
+
+
+def match_track_from_text(value: str, tracks: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Match a track dropdown/body value against track keys, labels, or localized display names."""
+    norm = (value or "").strip().lower()
+    if not norm or not tracks:
+        return None
+    stripped_prefix = re.sub(r"^(?:track|赛道)\s*[:：]\s*", "", norm).strip()
+    for tr in tracks:
+        key_low = str(tr.get("key") or "").strip().lower()
+        if key_low and norm in {key_low, f"track: {key_low}", f"track:{key_low}"} or (
+            stripped_prefix and stripped_prefix == key_low
+        ):
+            return tr
+        for cand in tr.get("labels", []):
+            cand_low = str(cand).strip().lower()
+            if not cand_low:
+                continue
+            cand_stripped = re.sub(r"^(?:track|赛道)\s*[:：]\s*", "", cand_low).strip()
+            if norm == cand_low or (stripped_prefix and stripped_prefix == cand_stripped):
+                return tr
+        lbl = tr.get("label")
+        if isinstance(lbl, dict):
+            for text_val in lbl.values():
+                if str(text_val).strip().lower() == norm:
+                    return tr
+        elif isinstance(lbl, str) and lbl.strip().lower() == norm:
+            return tr
+    return None
+
+
 def infer_track(labels: List[str], title: str, body: str, tracks: List[Dict[str, Any]]) -> str:
     label_set = {lb.lower() for lb in labels}
     for tr in tracks:
         for cand in tr.get("labels", []):
             if cand.lower() in label_set:
                 return tr["key"]
+    form_track_val = parse_track_section(body)
+    if form_track_val:
+        matched = match_track_from_text(form_track_val, tracks)
+        if matched:
+            return matched["key"]
     haystack = f"{title}\n{body}".lower()
     for tr in tracks:
         for kw in tr.get("keywords", []):
